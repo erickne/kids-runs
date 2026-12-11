@@ -8,3 +8,7 @@ __pycache__/
 server/models/
 shots/
 .env
+
+# ruflo / claude-flow artifacts
+.claude-flow/
+.swarm/
