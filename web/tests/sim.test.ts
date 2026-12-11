@@ -372,6 +372,15 @@ describe('pickups', () => {
     expect(sim.players[1]?.coins).toBe(1);
   });
 
+  it('isCollectedByAny turns true as soon as the first player takes the coin', () => {
+    const sim = setup([ent('coin', 20, 0.45, 0.55)], 200, {}, [0, 1]);
+    runUntilRunning(sim);
+    const id = sim.track.entities[0]?.id as number;
+    expect(sim.isCollectedByAny(id)).toBe(false);
+    advance(sim, 30);
+    expect(sim.isCollectedByAny(id)).toBe(true);
+  });
+
   it('an air coin needs a jump; a ground coin is reachable by running', () => {
     const air = ent('coin', 20, 0.45, 0.55, { yMin: 1.3, yMax: 2 });
     const walk = setup([air]);
@@ -567,3 +576,4 @@ describe('milestones, finish and replay', () => {
     }
   });
 });
+

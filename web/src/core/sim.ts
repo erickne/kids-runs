@@ -164,6 +164,11 @@ export class GameSim {
     return joined.length > 0 && joined.every((p) => (this.collected[p.slot] as Set<number>).has(id));
   }
 
+  /** Item que algum jogador ja pegou: o desenho some da pista assim que alguem coleta. */
+  isCollectedByAny(id: number): boolean {
+    return this.activePlayers.some((p) => (this.collected[p.slot] as Set<number>).has(id));
+  }
+
   // ---------- controle externo ----------
   join(slot: number): SimEvent[] {
     const p = this.players[slot];
