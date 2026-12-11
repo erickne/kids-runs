@@ -21,6 +21,11 @@ class Hub:
     def view_count(self) -> int:
         return len(self._views)
 
+    @property
+    def wants_video(self) -> bool:
+        """True se alguma view pediu o JPEG do mini-espelho."""
+        return any(self._views.values())
+
     def add_view(self, ws: WebSocket, wants_video: bool) -> None:
         self._views[ws] = wants_video
 

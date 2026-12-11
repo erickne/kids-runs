@@ -22,3 +22,6 @@ class SyntheticEngine:
 
     def infer(self, jpeg: bytes) -> InferResult:
         return InferResult(people=synthetic_people(self._clock() - self._t0, self._count), width=640, height=360)
+
+    def infer_frame(self, frame_bgr) -> InferResult:
+        return self.infer(b"")

@@ -21,6 +21,15 @@ cd server && .venv/bin/pip install torch torchvision --index-url https://downloa
 .venv/bin/python -m app.run --engine yolo --device auto --host 0.0.0.0 --dist ../web/dist
 tailscale serve --bg --https=443 http://127.0.0.1:8000   # HTTPS é obrigatório para a câmera do celular
 ```
+### Duas fontes de câmera (coexistem)
+- **Celular (padrão, `--source camera`)**: o celular captura e envia JPEG por `/ws/camera` (comando acima).
+- **Webcam do notebook (opcional, `--source webcam`)**: o servidor lê a webcam direto (OpenCV/V4L2, MJPG, só o quadro mais recente) e infere no array, sem rede nem JPEG; menor latência. `/ws/camera` continua aceitando o celular, e o `cap_ms` em cada mensagem `poses` mede captura→publicação.
+```bash
+cd server && .venv/bin/python -m app.run --engine yolo --device auto --source webcam --webcam-index 0 \
+  --host 0.0.0.0 --port 8001 --dist ../web/dist     # opcionais: --webcam-size 640x480 --webcam-fps 30
+```
+Alguns `/dev/videoN` são IR/metadados: se a imagem sair preta/cinza, troque `--webcam-index` (neste notebook o 0 é a RGB). Se não abrir, o erro lista os `/dev/video*`; verifique se outro processo usa a câmera (`fuser -v /dev/video*`) e se o usuário está no grupo `video`. `/api/health` mostra `source` e `webcam.index`.
+
 Celular: abra `https://<máquina>.ts.net/camera`, paisagem. TV/notebook: `/game`, tecla `F` tela cheia.
 Jogo: levantar os dois braços entra; ficar parado calibra; lados = mover, pular, agachar.
 

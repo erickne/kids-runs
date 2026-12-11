@@ -6,6 +6,7 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from .engines.base import PoseEngine
 from .hub import Hub
 from .protocol import ProtocolError, parse_text
 from .security import NetworkGuard
-from .sources import run_synthetic_source, run_video_source
+from .sources import FrameGrabber, make_cv2_capture, run_synthetic_source, run_video_source, run_webcam_source
 
 log = logging.getLogger("kidsrun")
 DEFAULT_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
@@ -28,19 +29,25 @@ PAGES = ("camera", "game", "debug")
 @dataclass(frozen=True)
 class AppConfig:
     engine: PoseEngine | None = None
-    source: str = "camera"           # camera | synthetic | video
+    source: str = "camera"           # camera (celular, padrao) | synthetic | video | webcam
     video_path: str | None = None
     web_dist: Path = DEFAULT_DIST
     allow_any: bool = False
+    webcam_index: int = 0
+    webcam_size: tuple[int, int] = (640, 480)
+    webcam_fps: int = 30
+    capture_factory: Callable[[], object] | None = None  # injecao em testes (captura falsa)
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
     cfg = config or AppConfig()
     hub = Hub()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pose")
+    grabber: FrameGrabber | None = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        nonlocal grabber
         tasks: list[asyncio.Task] = []
         if cfg.source == "synthetic":
             tasks.append(asyncio.create_task(run_synthetic_source(hub)))
@@ -48,9 +55,18 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             if cfg.engine is None or not cfg.video_path:
                 raise RuntimeError("source=video exige engine e video_path")
             tasks.append(asyncio.create_task(run_video_source(hub, cfg.engine, executor, cfg.video_path)))
+        elif cfg.source == "webcam":
+            if cfg.engine is None:
+                raise RuntimeError("source=webcam exige engine de pose (use --engine yolo)")
+            factory = cfg.capture_factory or make_cv2_capture(cfg.webcam_index, cfg.webcam_size, cfg.webcam_fps)
+            grabber = FrameGrabber(factory)
+            await asyncio.to_thread(grabber.start)  # erro claro se a webcam nao abrir
+            tasks.append(asyncio.create_task(run_webcam_source(hub, cfg.engine, executor, grabber)))
         try:
             yield
         finally:
+            if grabber is not None:
+                await asyncio.to_thread(grabber.stop)
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -63,7 +79,14 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     # ---------- API ----------
     @app.get("/api/health")
     async def health():
+        webcam = None
+        if cfg.source == "webcam":
+            webcam = {
+                "index": cfg.webcam_index, "size": f"{cfg.webcam_size[0]}x{cfg.webcam_size[1]}",
+                "fps": cfg.webcam_fps, "connected": bool(grabber and grabber.connected),
+            }
         return {
+            "webcam": webcam,
             "ok": True,
             "engine": cfg.engine.name if cfg.engine else None,
             "device": getattr(cfg.engine, "device", None),
