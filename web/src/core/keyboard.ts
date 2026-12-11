@@ -1,14 +1,18 @@
 import { NO_INPUT, type PlayerInput } from './sim';
 import { MAX_PLAYERS } from './types';
 
-export interface KeyBinding { readonly left: string; readonly right: string; readonly jump: string; readonly crouch: string }
+export interface KeyBinding {
+  readonly left: string; readonly right: string; readonly jump: string; readonly crouch: string;
+  /** movimentos dos chefes: braco esq., braco dir., perna esq., perna dir. */
+  readonly moves: readonly [string, string, string, string];
+}
 
 /** Teclado para testar sem camera: 4 jogadores com teclas distintas. */
 export const KEY_BINDINGS: readonly KeyBinding[] = [
-  { left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', crouch: 'ArrowDown' },
-  { left: 'KeyA', right: 'KeyD', jump: 'KeyW', crouch: 'KeyS' },
-  { left: 'KeyJ', right: 'KeyL', jump: 'KeyI', crouch: 'KeyK' },
-  { left: 'Numpad4', right: 'Numpad6', jump: 'Numpad8', crouch: 'Numpad5' },
+  { left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', crouch: 'ArrowDown', moves: ['Digit1', 'Digit2', 'Digit3', 'Digit4'] },
+  { left: 'KeyA', right: 'KeyD', jump: 'KeyW', crouch: 'KeyS', moves: ['KeyQ', 'KeyH', 'KeyY', 'KeyV'] },
+  { left: 'KeyJ', right: 'KeyL', jump: 'KeyI', crouch: 'KeyK', moves: ['KeyU', 'KeyO', 'KeyT', 'KeyG'] },
+  { left: 'Numpad4', right: 'Numpad6', jump: 'Numpad8', crouch: 'Numpad5', moves: ['Numpad7', 'Numpad9', 'Numpad1', 'Numpad3'] },
 ];
 
 export class KeyboardInput {
@@ -32,7 +36,7 @@ export class KeyboardInput {
   releaseAll(): void { this.down.clear(); }
 
   private slotOf(code: string): number {
-    return this.bindings.findIndex((b) => b.left === code || b.right === code || b.jump === code || b.crouch === code);
+    return this.bindings.findIndex((b) => b.left === code || b.right === code || b.jump === code || b.crouch === code || b.moves.includes(code));
   }
 
   /** Slots em que alguem apertou alguma tecla desde a ultima chamada. */
@@ -52,6 +56,7 @@ export class KeyboardInput {
     this.x[slot] = nx;
     const jump = this.jumpQueued[slot] === true;
     this.jumpQueued[slot] = false;
-    return { present: true, x: nx, jumpStart: jump, crouching: this.down.has(b.crouch) };
+    const moves = b.moves.reduce((m, code, i) => (this.down.has(code) ? m | (1 << i) : m), 0);
+    return { present: true, x: nx, jumpStart: jump, crouching: this.down.has(b.crouch), moves };
   }
 }

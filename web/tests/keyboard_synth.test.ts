@@ -36,13 +36,13 @@ describe('KeyboardInput', () => {
   });
 
   it('each player has distinct keys', () => {
-    const all = KEY_BINDINGS.flatMap((b) => [b.left, b.right, b.jump, b.crouch]);
+    const all = KEY_BINDINGS.flatMap((b) => [b.left, b.right, b.jump, b.crouch, ...b.moves]);
     expect(new Set(all).size).toBe(all.length);
     const kb = new KeyboardInput();
     expect(kb.keyDown('KeyA')).toBe(true);
     expect(kb.takeTouched()).toEqual([1]);
     expect(kb.takeTouched()).toEqual([]);
-    expect(kb.keyDown('KeyZ')).toBe(false);
+    expect(kb.keyDown('KeyM')).toBe(false);
   });
 
   it('releaseAll clears held keys (window blur)', () => {

@@ -1,3 +1,4 @@
+import { planBosses, type BossPlan, type BossSpec } from './boss';
 import { Rng } from './rng';
 
 export type EntityKind = 'rock' | 'log' | 'branch' | 'fence' | 'mud' | 'coin' | 'heart' | 'star' | 'turbo';
@@ -24,14 +25,24 @@ export interface TrackConfig {
   readonly leadOut: number;     // distancia livre antes do castelo
   readonly gapStart: number;    // espacamento entre padroes no inicio (m)
   readonly gapEnd: number;      // ... e no fim
+  readonly fenceGapBonus: number;   // largura extra (0..1 da pista) da passagem das cercas
+  readonly weights: Readonly<Record<'rock' | 'log' | 'branch' | 'fence' | 'mud', number>>; // multiplicadores de frequencia
+  readonly heartEvery: number;  // distancia minima entre coracoes (m)
+  readonly starEvery: number;   // ... entre estrelas
+  readonly coinChance: number;  // chance de uma fileira de moedas entre dois obstaculos
+  readonly bossPlan: BossPlan | null; // encontros com chefes (null = sem chefes)
 }
 
-export const DEFAULT_TRACK: TrackConfig = { length: 1300, seed: 1, leadIn: 70, leadOut: 60, gapStart: 30, gapEnd: 17 };
+export const DEFAULT_TRACK: TrackConfig = {
+  length: 1300, seed: 1, leadIn: 70, leadOut: 60, gapStart: 30, gapEnd: 17, fenceGapBonus: 0,
+  weights: { rock: 1, log: 1, branch: 1, fence: 1, mud: 1 }, heartEvery: 330, starEvery: 420, coinChance: 0.55, bossPlan: null,
+};
 
 export interface Track {
   readonly entities: readonly Entity[];   // ordenadas por z
   readonly groupEnd: ReadonlyMap<number, number>; // z em que o grupo ja passou
   readonly config: TrackConfig;
+  readonly bosses: readonly BossSpec[];  // encontros, em ordem de z
 }
 
 type Builder = { push: (e: Omit<Entity, 'id' | 'group'>, group?: number) => number; newGroup: () => number };
@@ -47,6 +58,9 @@ const DIM = {
 export function generateTrack(partial: Partial<TrackConfig> = {}): Track {
   const config = { ...DEFAULT_TRACK, ...partial };
   const rng = new Rng(config.seed);
+  // chefes usam um gerador proprio: a pista sem chefes continua identica a original
+  const bosses = config.bossPlan ? planBosses(config.length, config.leadOut, config.bossPlan, new Rng(config.seed + 7919)) : [];
+  const inBossZone = (zz: number) => bosses.some((bs) => zz > bs.z - 78 && zz < bs.z + 22);
   const entities: Entity[] = [];
   const groupEnd = new Map<number, number>();
   let nextId = 0;
@@ -102,7 +116,7 @@ export function generateTrack(partial: Partial<TrackConfig> = {}): Track {
       b.push({ kind: 'branch', z, ...span(lane(w), w), ...pick(DIM.branch) });
     },
     fence(z: number, p: number) {
-      const gapW = Math.max(0.22, 0.34 - 0.1 * p);
+      const gapW = Math.max(0.22, 0.34 - 0.1 * p) + config.fenceGapBonus;
       const gapC = lane(gapW);
       const g = b.newGroup();
       const lo = gapC - gapW / 2;
@@ -125,10 +139,11 @@ export function generateTrack(partial: Partial<TrackConfig> = {}): Track {
   while (z < end) {
     const p = Math.min(1, z / config.length);
     const gap = config.gapStart + (config.gapEnd - config.gapStart) * p + rng.range(0, 6);
+    if (inBossZone(z)) { z += gap; continue; } // area livre para o encontro
 
     const weights: [keyof typeof patterns, number][] = [
       ['rock', 3], ['log', 3 + 2 * p], ['branch', 1.5 + 2.5 * p], ['fence', p < 0.15 ? 0 : 1 + 2 * p], ['mud', 1.5],
-    ];
+    ].map(([k, w]) => [k, (w as number) * config.weights[k as keyof typeof config.weights]]) as [keyof typeof patterns, number][];
     const total = weights.reduce((a, [, w]) => a + w, 0);
     let r = rng.range(0, total);
     let chosen: keyof typeof patterns = 'rock';
@@ -137,12 +152,12 @@ export function generateTrack(partial: Partial<TrackConfig> = {}): Track {
 
     // recompensas entre obstaculos
     const mid = z + gap / 2;
-    if (rng.chance(0.55)) coinLine(mid - 4, rng.range(0.15, 0.85), Math.min(rng.int(4, 7), Math.floor(gap / 4.8) + 1), rng.chance(0.3));
+    if (rng.chance(config.coinChance)) coinLine(mid - 4, rng.range(0.15, 0.85), Math.min(rng.int(4, 7), Math.floor(gap / 4.8) + 1), rng.chance(0.3));
     sinceHeart += gap; sinceStar += gap; sinceTurbo += gap;
-    if (p > 0.15 && sinceHeart > 330 && rng.chance(0.5)) {
+    if (p > 0.15 && sinceHeart > config.heartEvery && rng.chance(0.5)) {
       b.push({ kind: 'heart', z: mid, ...span(rng.range(0.15, 0.85), 0.07), yMin: 0.3, yMax: 1.1, depth: 0.8 });
       sinceHeart = 0;
-    } else if (p > 0.25 && sinceStar > 420 && rng.chance(0.5)) {
+    } else if (p > 0.25 && sinceStar > config.starEvery && rng.chance(0.5)) {
       b.push({ kind: 'star', z: mid, ...span(rng.range(0.15, 0.85), 0.07), yMin: 0.3, yMax: 1.1, depth: 0.8 });
       sinceStar = 0;
     } else if (sinceTurbo > 260 && rng.chance(0.5)) {
@@ -153,7 +168,7 @@ export function generateTrack(partial: Partial<TrackConfig> = {}): Track {
   }
 
   entities.sort((a, c) => a.z - c.z || a.id - c.id);
-  return { entities, groupEnd, config };
+  return { entities, groupEnd, config, bosses };
 }
 
 function pick<T extends { yMin: number; yMax: number; depth: number }>(d: T) {
@@ -165,5 +180,5 @@ export function makeTrack(entities: readonly Entity[], length: number, seed = 0)
   const sorted = [...entities].sort((a, b) => a.z - b.z || a.id - b.id);
   const groupEnd = new Map<number, number>();
   for (const e of sorted) groupEnd.set(e.group, Math.max(groupEnd.get(e.group) ?? -Infinity, e.z + e.depth / 2));
-  return { entities: sorted, groupEnd, config: { ...DEFAULT_TRACK, length, seed } };
+  return { entities: sorted, groupEnd, config: { ...DEFAULT_TRACK, length, seed }, bosses: [] };
 }

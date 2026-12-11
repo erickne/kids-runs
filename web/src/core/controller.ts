@@ -1,3 +1,4 @@
+import { MoveDetector } from './moves';
 import { KeyboardInput } from './keyboard';
 import { GameSim, NO_INPUT, type PlayerInput, type SimConfig, type SimEvent } from './sim';
 import { SlotManager, type SlotConfig, type SlotEvent, type SlotFrame } from './slots';
@@ -24,6 +25,8 @@ export class GameController {
   private people: readonly Person[] = [];
   private readonly kbOwned = new Set<number>();
   private readonly keyboardEnabled: boolean;
+  private flipX = true;
+  private readonly detectors = Array.from({ length: MAX_PLAYERS }, () => new MoveDetector());
 
   constructor(opts: ControllerOptions = {}) {
     this.sim = new GameSim(opts.sim, opts.seed ?? 1);
@@ -34,7 +37,7 @@ export class GameController {
   get keyboardSlots(): ReadonlySet<number> { return this.kbOwned; }
 
   onPoses(people: readonly Person[]): void { this.people = people; }
-  setFlip(flipX: boolean): void { this.slots.setFlip(flipX); }
+  setFlip(flipX: boolean): void { this.flipX = flipX; this.slots.setFlip(flipX); }
 
   control(action: ControlAction): SimEvent[] {
     switch (action) {
@@ -98,6 +101,8 @@ export class GameController {
     if (this.kbOwned.has(slot)) return this.keyboard.step(slot, dt);
     if (!frame || frame.state === 'empty') return NO_INPUT;
     const g = frame.gesture;
-    return { present: frame.present && frame.state !== 'ghost', x: g.x, jumpStart: g.jumpStart, crouching: g.crouching };
+    const present = frame.present && frame.state !== 'ghost';
+    const moves = this.detectors[slot]?.update(present ? frame.person : null, dt, this.flipX) ?? 0;
+    return { present, x: g.x, jumpStart: g.jumpStart, crouching: g.crouching, moves };
   }
 }

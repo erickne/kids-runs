@@ -1,3 +1,4 @@
+import { BOSS_APPROACH_M, BOSS_DEFEAT_SEC, BOSS_STOP_GAP_M, BossEncounter, type BossKind } from './boss';
 import { MAX_PLAYERS } from './types';
 import { HAZARDS, PICKUPS, SOFT_HAZARDS, generateTrack, type Entity, type Track, type TrackConfig } from './track';
 
@@ -34,6 +35,9 @@ export interface SimConfig {
   readonly teamBonus: number;
   readonly comboStep: number;        // obstaculos por nivel de multiplicador
   readonly maxMultiplier: number;
+  readonly bossStepPoints: number;   // por passo do chefe concluido
+  readonly bossClearPoints: number;  // ao terminar toda a sequencia
+  readonly bossTeamPoints: number;   // bonus de equipe quando todos vencem (sem o chefe cansar)
 }
 
 export const DEFAULT_SIM: SimConfig = {
@@ -42,6 +46,7 @@ export const DEFAULT_SIM: SimConfig = {
   gravity: 22, jumpVelocity: 8.5, standHeight: 1.2, crouchHeight: 0.7, playerRadius: 0.035, playerDepth: 0.4,
   obstaclePoints: 5, coinPoints: 10, heartPoints: 20, starPoints: 25, lifeBonus: 50, perfectBonus: 100,
   teamCoinSteps: [20, 50, 90], teamBonus: 25, comboStep: 5, maxMultiplier: 4,
+  bossStepPoints: 40, bossClearPoints: 100, bossTeamPoints: 60,
 };
 
 export interface PlayerInput {
@@ -49,6 +54,8 @@ export interface PlayerInput {
   readonly x: number;          // 0..1 na pista
   readonly jumpStart: boolean;
   readonly crouching: boolean;
+  /** movimentos de braco/perna ativos (mascara de moves.ts); usados nos encontros com chefes */
+  readonly moves?: number;
 }
 
 export const NO_INPUT: PlayerInput = { present: false, x: 0.5, jumpStart: false, crouching: false };
@@ -95,6 +102,11 @@ export type SimEvent =
   | { type: 'teamBonus'; step: number }
   | { type: 'milestone'; percent: number }
   | { type: 'finish'; ranking: readonly RankEntry[] }
+  | { type: 'bossStart'; kind: BossKind }
+  | { type: 'bossFight'; kind: BossKind }
+  | { type: 'bossHit'; slot: number; step: number; total: number; kind: BossKind }
+  | { type: 'bossPlayerDone'; slot: number }
+  | { type: 'bossDefeated'; kind: BossKind; tired: boolean }
   | { type: 'lobby' };
 
 export interface RankEntry {
@@ -110,7 +122,7 @@ export interface RankEntry {
 const MILESTONES = [25, 50, 75] as const;
 
 export class GameSim {
-  readonly cfg: SimConfig;
+  cfg: SimConfig;
   track: Track;
   phase: Phase = 'lobby';
   dist = 0;
@@ -122,6 +134,8 @@ export class GameSim {
   phaseTime = 0;
   lobbyTimer = 0;
   ranking: readonly RankEntry[] = [];
+  /** encontro com chefe em andamento (null fora dos encontros) */
+  boss: BossEncounter | null = null;
   readonly players: PlayerState[];
 
   private seed: number;
@@ -134,6 +148,8 @@ export class GameSim {
   private readonly milestonesDone = new Set<number>();
   private teamStepsDone = 0;
   private lastCountdown = -1;
+  private readonly bossesDone = new Set<number>();
+  private ramping = false;
 
   constructor(cfg: Partial<SimConfig> = {}, seed = 1, track?: Track) {
     this.cfg = { ...DEFAULT_SIM, ...cfg };
@@ -210,6 +226,15 @@ export class GameSim {
     this.lobbyTimer = 0;
   }
 
+  /** Troca a dificuldade (so no lobby): refaz a pista com a mesma semente e devolve as vidas iniciais. */
+  applyDifficulty(patch: Partial<SimConfig>): boolean {
+    if (this.phase !== 'lobby') return false;
+    this.cfg = { ...DEFAULT_SIM, ...patch };
+    this.track = generateTrack({ ...this.cfg.track, seed: this.seed });
+    for (const p of this.players) p.lives = this.cfg.lives;
+    return true;
+  }
+
   /** Volta ao lobby mantendo os jogadores, com nova pista (semente + 1). */
   toLobby(): SimEvent[] {
     this.seed += 1;
@@ -219,6 +244,7 @@ export class GameSim {
     for (const s of [...this.collected, ...this.hitGroups, ...this.scoredGroups, ...this.splashed]) s.clear();
     this.turboTaken.clear();
     this.milestonesDone.clear();
+    this.boss = null; this.bossesDone.clear(); this.ramping = false;
     this.dist = 0; this.elapsed = 0; this.speed = 0; this.turboT = 0; this.teamCoins = 0; this.teamStepsDone = 0;
     this.ranking = [];
     this.phase = 'lobby';
@@ -274,7 +300,10 @@ export class GameSim {
     const prevDist = this.dist;
     this.turboT = Math.max(0, this.turboT - dt);
     const base = this.cfg.baseSpeed + (this.cfg.maxSpeed - this.cfg.baseSpeed) * this.progress;
-    this.speed = base * (this.turboT > 0 ? this.cfg.turboFactor : 1);
+    let target = base * (this.turboT > 0 ? this.cfg.turboFactor : 1);
+    const boss = this.updateBoss(dt, ev);
+    if (boss) target = boss.phase === 'approach' ? Math.min(target, Math.max(0, (boss.stopDist - this.dist) * 1.4)) : 0;
+    if (this.ramping && !boss) { this.speed = Math.min(target, this.speed + 10 * dt); if (this.speed >= target) this.ramping = false; } else this.speed = target;
     this.dist = Math.min(this.track.config.length, this.dist + this.speed * dt);
     this.elapsed += dt;
 
@@ -286,6 +315,44 @@ export class GameSim {
       if (this.progress * 100 >= m && !this.milestonesDone.has(m)) { this.milestonesDone.add(m); ev.push({ type: 'milestone', percent: m }); }
     }
     if (this.dist >= this.track.config.length) this.finish(ev);
+  }
+
+  /** Maquina de estados dos encontros: aproxima, luta (movimentos dos jogadores), comemora e libera a pista. */
+  private updateBoss(dt: number, ev: SimEvent[]): BossEncounter | null {
+    if (!this.boss) {
+      const next = this.track.bosses.find((b) => !this.bossesDone.has(b.id));
+      if (next && this.dist >= next.z - BOSS_STOP_GAP_M - BOSS_APPROACH_M) {
+        this.boss = new BossEncounter(next, next.z - BOSS_STOP_GAP_M);
+        ev.push({ type: 'bossStart', kind: next.kind });
+      }
+      return this.boss;
+    }
+    const b = this.boss;
+    const kind = b.spec.kind;
+    if (b.phase === 'approach' && b.stopDist - this.dist < 0.3) {
+      this.dist = b.stopDist; this.speed = 0;
+      for (const e of b.startFight()) if (e.type === 'fight') ev.push({ type: 'bossFight', kind });
+    } else if (b.phase === 'fight') {
+      const eligible = this.players.map((p) => this.canInteract(p));
+      const moves = this.players.map((p) => this.inputs[p.slot]?.moves ?? 0);
+      for (const e of b.stepFight(dt, eligible, moves)) {
+        const p = 'slot' in e ? this.players[e.slot] : undefined;
+        if (e.type === 'hit' && p) { p.score += this.cfg.bossStepPoints; ev.push({ type: 'bossHit', slot: e.slot, step: e.step, total: e.total, kind }); }
+        else if (e.type === 'playerDone' && p) { p.score += this.cfg.bossClearPoints; ev.push({ type: 'bossPlayerDone', slot: e.slot }); }
+        else if (e.type === 'defeated') {
+          if (!e.tired) for (const q of this.activePlayers) q.score += this.cfg.bossTeamPoints;
+          ev.push({ type: 'bossDefeated', kind, tired: e.tired });
+        }
+      }
+    } else if (b.phase === 'defeated') {
+      b.defeatT += dt;
+      if (b.defeatT >= BOSS_DEFEAT_SEC) {
+        this.bossesDone.add(b.spec.id);
+        this.boss = null; this.ramping = true; this.speed = 0;
+        return null;
+      }
+    }
+    return this.boss;
   }
 
   private stepPlayers(dt: number, ev: SimEvent[], running: boolean): void {
