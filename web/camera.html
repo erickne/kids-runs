@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#2b2140" />
+  <title>Kids Run — Câmera</title>
+</head>
+<body class="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="shade"></div>
+  <header>
+    <span class="pill"><span class="dot" id="link-dot"></span><span id="link-text">conectando…</span></span>
+    <span class="pill" id="stats">— fps · — ms</span>
+    <span class="pill" id="people">👥 0</span>
+  </header>
+  <div id="msg" class="sticker msg" hidden></div>
+  <div id="rotate" class="sticker msg" hidden>🔄 Gire o celular para <b>paisagem</b> (deitado)</div>
+  <footer>
+    <button class="btn mint" id="btn-camera" type="button">📷 Ligar câmera</button>
+    <button class="btn ghost" id="btn-flip" type="button" disabled>🔁 Trocar câmera</button>
+    <button class="btn sky" id="btn-start" type="button">▶ Iniciar</button>
+    <button class="btn coral" id="btn-restart" type="button">↺ Reiniciar</button>
+    <button class="btn ghost" id="btn-lobby" type="button">👥 Novo grupo</button>
+  </footer>
+  <script type="module" src="/src/pages/camera.ts"></script>
+</body>
+</html>

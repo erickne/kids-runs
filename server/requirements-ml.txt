@@ -1,0 +1,4 @@
+# Inferencia de pose (YOLO11-pose + ByteTrack). Instale o PyTorch com CUDA ANTES,
+# conforme https://pytorch.org/get-started/locally/ (ex.: pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124)
+ultralytics>=8.3
+lap>=0.5

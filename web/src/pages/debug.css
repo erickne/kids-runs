@@ -1,0 +1,19 @@
+body.dbg main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 18px; padding: 18px; max-width: 1500px; margin: 0 auto; }
+.stage { position: relative; padding: 10px; background: #14101f; }
+.stage canvas { width: 100%; height: auto; display: block; border-radius: 12px; background: #1d1830; }
+#empty { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; text-align: center; padding: 30px; font-weight: 700; }
+#empty[hidden] { display: none; }
+.panel { display: grid; gap: 14px; align-content: start; }
+.panel h1 { font-size: 2.2rem; }
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.metrics small { display: block; opacity: .65; font-weight: 700; }
+.metrics b { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.toggles { display: grid; gap: 10px; font-weight: 700; }
+.toggles label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.toggles input { width: 22px; height: 22px; accent-color: var(--grape); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.row .btn { font-size: .95rem; padding: 8px 12px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 6px; text-align: left; border-bottom: 2px dashed rgba(43,33,64,.2); }
+td.ok { color: #1c8f4c; font-weight: 800; } td.warn { color: var(--grape); font-weight: 800; }
+@media (max-width: 1000px) { body.dbg main { grid-template-columns: 1fr; } }

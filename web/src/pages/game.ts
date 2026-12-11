@@ -1,0 +1,102 @@
+import '../shared/style.css';
+import '../game/hud.css';
+import { GameController } from '../core/controller';
+import type { Person } from '../core/types';
+import { syntheticPeople } from '../core/synthetic';
+import { GameAudio } from '../game/audio';
+import { Hud } from '../game/hud';
+import { WorldView } from '../game/scene';
+import { ReconnectingSocket, parseServerMessage } from '../shared/net';
+
+const params = new URLSearchParams(location.search);
+const demo = params.has('demo');
+const controller = new GameController({ keyboard: params.get('kb') !== '0', seed: Number(params.get('seed')) || undefined });
+const audio = new GameAudio();
+const world = new WorldView(document.getElementById('scene') as HTMLCanvasElement);
+const hud = new Hud(document.getElementById('hud') as HTMLElement);
+
+let flipX = true;
+let people: readonly Person[] = [];
+let lastPoseAt = -10;
+let camFps: number | null = null;
+let poseCount = 0;
+let poseFps: number | null = null;
+let fpsWindowStart = performance.now() / 1000;
+const pendingEvents: Parameters<typeof hud.handle>[0][] = [];
+
+if (!demo) {
+  const socket = new ReconnectingSocket('/ws/view', {
+    onText: (text) => {
+      const m = parseServerMessage(text);
+      if (!m) return;
+      if (m.type === 'poses') { people = m.people; controller.onPoses(m.people); lastPoseAt = performance.now() / 1000; poseCount++; }
+      else if (m.type === 'settings') { flipX = m.flipX; controller.setFlip(m.flipX); }
+      else if (m.type === 'control') pendingEvents.push(...controller.control(m.action));
+      else if (m.type === 'stats') camFps = m.fps;
+    },
+  });
+  socket.connect();
+}
+
+function handleAll(events: typeof pendingEvents): void {
+  for (const e of events) {
+    audio.handle(e);
+    world.onEvent(e, controller.sim);
+    hud.handle(e);
+    if (e.type === 'countdown' || e.type === 'start') audio.startMusic();
+    if (e.type === 'finish' || e.type === 'lobby') audio.stopMusic();
+  }
+}
+
+// ?ff=SEGUNDOS (so no demo): avanca a simulacao em tempo virtual antes do primeiro quadro (screenshots/testes)
+const ff = Number(params.get('ff')) || 0;
+if (demo && ff > 0) {
+  for (let t = 0; t < ff; t += 1 / 30) {
+    controller.onPoses(syntheticPeople(t));
+    for (const e of controller.update(t, 1 / 30)) world.onEvent(e, controller.sim);
+  }
+}
+
+let last = performance.now() / 1000;
+function frame(): void {
+  const now = performance.now() / 1000;
+  const dt = Math.min(0.05, now - last);
+  last = now;
+
+  if (demo) { people = syntheticPeople(now); controller.onPoses(people); lastPoseAt = now; }
+  if (now - fpsWindowStart >= 1) { poseFps = poseCount / (now - fpsWindowStart); poseCount = 0; fpsWindowStart = now; }
+
+  const events = [...pendingEvents.splice(0), ...controller.update(now, dt)];
+  handleAll(events);
+  audio.setIntensity(controller.sim.progress);
+
+  world.render(controller.sim, controller.frames, flipX, now, dt);
+  hud.update(controller.sim, controller, {
+    connected: now - lastPoseAt < 2, fps: camFps ?? poseFps, demo, soundLocked: !audio.unlocked, muted: audio.muted,
+  });
+  hud.drawPip(people, controller.frames, flipX);
+  requestAnimationFrame(frame);
+}
+
+function onResize(): void { world.resize(); }
+window.addEventListener('resize', onResize);
+onResize();
+
+const GAME_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
+window.addEventListener('keydown', (ev) => {
+  audio.unlock();
+  if (ev.code === 'KeyF') { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); return; }
+  if (ev.code === 'KeyM') { audio.toggleMute(); return; }
+  if (ev.code === 'KeyP') { hud.togglePip(); return; }
+  if (ev.code === 'Enter') { pendingEvents.push(...controller.control(controller.sim.phase === 'finished' ? 'restart' : 'start')); return; }
+  if (ev.code === 'KeyR') { pendingEvents.push(...controller.control('restart')); return; }
+  if (ev.code === 'KeyL') { pendingEvents.push(...controller.control('lobby')); return; }
+  if (controller.keyboard.keyDown(ev.code, ev.repeat) || GAME_KEYS.has(ev.code)) ev.preventDefault();
+});
+window.addEventListener('keyup', (ev) => controller.keyboard.keyUp(ev.code));
+window.addEventListener('blur', () => controller.keyboard.releaseAll());
+window.addEventListener('pointerdown', () => audio.unlock());
+
+// gancho para testes automatizados / depuracao no console
+(window as unknown as { __kidsrun: unknown }).__kidsrun = { controller, world, audio };
+requestAnimationFrame(frame);

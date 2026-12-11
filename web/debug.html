@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kids Run — Debug</title>
+</head>
+<body class="page dbg">
+  <main>
+    <section class="stage sticker">
+      <canvas id="view" width="960" height="540"></canvas>
+      <p id="empty">Aguardando quadros da câmera… abra <b>/camera</b> no celular (ou rode o servidor com <code>--demo</code>).</p>
+    </section>
+    <aside class="panel">
+      <h1>🛠 Debug</h1>
+      <div class="sticker metrics">
+        <div><small>poses/s</small><b id="m-fps">—</b></div>
+        <div><small>inferência</small><b id="m-infer">—</b></div>
+        <div><small>descartados</small><b id="m-drop">—</b></div>
+        <div><small>câmera</small><b id="m-cam">—</b></div>
+        <div><small>ida e volta</small><b id="m-rtt">—</b></div>
+        <div><small>pessoas</small><b id="m-people">0</b></div>
+      </div>
+      <div class="sticker toggles">
+        <label><input type="checkbox" id="t-flip" /> Inverter eixo X (câmera de frente para as crianças)</label>
+        <label><input type="checkbox" id="t-skel" checked /> Mostrar esqueleto</label>
+        <label><input type="checkbox" id="t-video" checked /> Mostrar vídeo</label>
+        <div class="row">
+          <button class="btn mint" data-act="start" type="button">▶ Iniciar</button>
+          <button class="btn coral" data-act="restart" type="button">↺ Reiniciar</button>
+          <button class="btn ghost" data-act="lobby" type="button">👥 Grupo</button>
+          <button class="btn sky" id="recal" type="button">🎯 Recalibrar</button>
+        </div>
+      </div>
+      <div class="sticker"><table id="people-table"><thead><tr><th>ID</th><th>x</th><th>quadril</th><th>braços</th><th>postura</th></tr></thead><tbody></tbody></table></div>
+    </aside>
+  </main>
+  <script type="module" src="/src/pages/debug.ts"></script>
+</body>
+</html>
