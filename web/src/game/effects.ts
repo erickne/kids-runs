@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { WORLD } from './palette';
+import type { SkyConfig, WorldPalette } from './worlds/types';
+import { disposeTree } from './worlds/dispose';
 
 // ---------------------------------------------------------------------------
 // utilidades de textura
@@ -29,6 +30,7 @@ export function glowTexture(): THREE.CanvasTexture {
     r.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = r; g.fillRect(0, 0, 128, 128);
   }, false);
+  glowTex.userData.shared = true;   // nunca liberada ao trocar de mundo
   return glowTex;
 }
 
@@ -42,6 +44,7 @@ export function ringTexture(): THREE.CanvasTexture {
     r.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = r; g.fillRect(0, 0, 128, 128);
   }, false);
+  ringTex.userData.shared = true;
   return ringTex;
 }
 
@@ -395,6 +398,9 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uDusk;
+  uniform float uStarMin;
+  uniform float uStarMax;
+  uniform float uSunVis;
   varying vec3 vDir;
   float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   void main() {
@@ -405,15 +411,15 @@ const SKY_FRAG = /* glsl */ `
     float band = exp(-pow(max(d.y, 0.0) * 5.0, 1.4));
     col = mix(col, uSunColor * 1.05, band * 0.35 * uDusk);
     float sd = max(dot(d, uSunDir), 0.0);
-    col += uSunColor * pow(sd, 6.0) * (0.22 + 0.25 * uDusk);     // brilho amplo
-    col += uSunColor * pow(sd, 90.0) * 0.55;                     // halo
-    col = mix(col, vec3(1.0, 0.97, 0.85), smoothstep(0.9982, 0.9992, sd));  // disco
+    col += uSunColor * pow(sd, 6.0) * (0.22 + 0.25 * uDusk) * uSunVis;     // brilho amplo
+    col += uSunColor * pow(sd, 90.0) * 0.55 * uSunVis;                     // halo
+    col = mix(col, vec3(1.0, 0.97, 0.85), smoothstep(0.9982, 0.9992, sd) * uSunVis);  // disco
     // estrelas ao anoitecer
     vec2 sp = d.xz / max(0.2, d.y + 0.35) * 38.0;
     vec2 cell = floor(sp);
     float r = h21(cell);
     float tw = step(0.965, r) * smoothstep(0.35, 0.0, length(fract(sp) - 0.5)) * (0.6 + 0.4 * sin(r * 80.0));
-    col += vec3(1.0, 0.95, 0.85) * tw * smoothstep(0.55, 1.0, uDusk) * smoothstep(0.12, 0.4, d.y);
+    col += vec3(1.0, 0.95, 0.85) * tw * max(smoothstep(0.55, 1.0, uDusk), uStarMin) * uStarMax * smoothstep(0.12, 0.4, d.y);
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }
@@ -455,13 +461,16 @@ export class Sky {
   private mtnBase = Number.NaN;
   private readonly cloudSeed: { x: number; y: number; z: number; s: number; drift: number }[] = [];
 
-  constructor() {
+  constructor(private readonly pal: WorldPalette, private readonly cfg: SkyConfig) {
     this.uniforms = {
-      uTop: { value: new THREE.Color(WORLD.skyTopDay) },
-      uHorizon: { value: new THREE.Color(WORLD.skyHorizonDay) },
+      uTop: { value: new THREE.Color(pal.skyTopDay) },
+      uHorizon: { value: new THREE.Color(pal.skyHorizonDay) },
       uSunDir: { value: this.sunDir },
-      uSunColor: { value: new THREE.Color(WORLD.sunDay) },
+      uSunColor: { value: new THREE.Color(pal.sunDay) },
       uDusk: { value: 0 },
+      uStarMin: { value: cfg.starsMin },
+      uStarMax: { value: cfg.starsMax ?? 1 },
+      uSunVis: { value: cfg.sunInSky ? 1 : 0 },
     };
     this.dome = new THREE.Mesh(
       new THREE.SphereGeometry(320, 24, 16),
@@ -509,10 +518,10 @@ export class Sky {
     sg.translate(0, 0.85, 0);
     this.snow = new THREE.InstancedMesh(sg, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, flatShading: true }), MTN_N * 2);
     for (const m of [this.hills, this.mountains, this.snow]) { m.frustumCulled = false; }
-    const greens = ['#58c566', '#49b85f', '#6ad36f', '#3fae6a'];
-    for (let i = 0; i < HILL_N * 2; i++) this.hills.setColorAt(i, new THREE.Color(greens[i % 4] as string));
-    const blues = ['#7d78c8', '#6a8fd6', '#8c7ad0', '#6d7fc4'];
-    for (let i = 0; i < MTN_N * 2; i++) this.mountains.setColorAt(i, new THREE.Color(blues[i % 4] as string));
+    const greens = cfg.hills?.colors ?? ['#58c566'];
+    for (let i = 0; i < HILL_N * 2; i++) this.hills.setColorAt(i, new THREE.Color(greens[i % greens.length] as string));
+    const blues = cfg.mountains?.colors ?? ['#7d78c8'];
+    for (let i = 0; i < MTN_N * 2; i++) this.mountains.setColorAt(i, new THREE.Color(blues[i % blues.length] as string));
 
     // arco-iris
     this.rainbow = new THREE.Group();
@@ -524,20 +533,28 @@ export class Sky {
       this.rainbow.add(t);
     });
     this.rainbow.renderOrder = -5;
+    this.rainbow.visible = cfg.rainbow;
 
+    this.clouds.visible = cfg.clouds;
+    this.hills.visible = cfg.hills !== null;
+    this.mountains.visible = cfg.mountains !== null;
+    this.snow.visible = cfg.mountains?.snow === true;
     this.group.add(this.clouds, this.hills, this.mountains, this.snow, this.rainbow);
   }
+
+  /** Libera geometrias/materiais do ceu (ao trocar de mundo). */
+  dispose(): void { disposeTree(this.group); }
 
   /** `dusk` 0 (dia) .. 1 (entardecer). */
   update(cam: THREE.Vector3, dusk: number, time: number): void {
     const u = this.uniforms;
-    this.cDay.set(WORLD.skyTopDay); this.cDusk.set(WORLD.skyTopDusk);
+    this.cDay.set(this.pal.skyTopDay); this.cDusk.set(this.pal.skyTopDusk);
     this.top.copy(this.cDay).lerp(this.cDusk, dusk);
     (u.uTop as { value: THREE.Color }).value.copy(this.top);
-    this.cDay.set(WORLD.skyHorizonDay); this.cDusk.set(WORLD.skyHorizonDusk);
+    this.cDay.set(this.pal.skyHorizonDay); this.cDusk.set(this.pal.skyHorizonDusk);
     this.horizon.copy(this.cDay).lerp(this.cDusk, dusk);
     (u.uHorizon as { value: THREE.Color }).value.copy(this.horizon);
-    this.cDay.set(WORLD.sunDay); this.cDusk.set(WORLD.sunDusk);
+    this.cDay.set(this.pal.sunDay); this.cDusk.set(this.pal.sunDusk);
     (u.uSunColor as { value: THREE.Color }).value.copy(this.cDay).lerp(this.cDusk, dusk);
     (u.uDusk as { value: number }).value = dusk;
     // o sol desce com o entardecer
@@ -546,7 +563,7 @@ export class Sky {
     this.dome.position.copy(cam);
 
     // nuvens: derivam devagar; tingidas de rosa/laranja ao entardecer
-    this.cloudMat.color.setRGB(1, 1, 1).lerp(tmpC.set('#ffb08a'), dusk * 0.75);
+    this.cloudMat.color.setRGB(1, 1, 1).lerp(tmpC.set(this.cfg.cloudDuskTint), dusk * 0.75);
     for (let i = 0; i < CLOUD_COUNT; i++) {
       const c = this.cloudSeed[i] as { x: number; y: number; z: number; s: number; drift: number };
       const rel = ((((c.z - cam.z * 0.12 - time * 0.4) % 320) + 320) % 320) - 30;
@@ -601,13 +618,13 @@ export class Sky {
       this.snow.instanceMatrix.needsUpdate = true;
     }
     // tom quente nas colinas ao entardecer (multiplicador de cor)
-    this.hillMat.color.setRGB(1, 1, 1).lerp(tmpC.set('#ffc59a'), dusk * 0.8);
-    this.mtnMat.color.setRGB(1, 1, 1).lerp(tmpC.set('#ffb0a8'), dusk * 0.8);
+    this.hillMat.color.setRGB(1, 1, 1).lerp(tmpC.set(this.cfg.hills?.duskTint ?? '#ffffff'), dusk * 0.8);
+    this.mtnMat.color.setRGB(1, 1, 1).lerp(tmpC.set(this.cfg.mountains?.duskTint ?? '#ffffff'), dusk * 0.8);
 
     // arco-iris: so de dia, fixo no horizonte a frente
     this.rainbow.position.set(cam.x - 70, -4, cam.z + 270);
     const ra = Math.max(0, 1 - dusk * 1.6) * 0.5;
     for (const m of this.rainbowMats) m.opacity = ra;
-    this.rainbow.visible = ra > 0.01;
+    this.rainbow.visible = this.cfg.rainbow && ra > 0.01;
   }
 }
