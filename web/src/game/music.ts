@@ -6,48 +6,30 @@
  * `stepEvents(passo, intensidade)` diz o que toca em cada semicolcheia; o GameAudio so sintetiza.
  */
 
-export const STEPS_PER_BAR = 16;
-export const SONG_BARS = 32;
-export const SONG_STEPS = SONG_BARS * STEPS_PER_BAR;
+import {
+  SONG_BARS, SONG_STEPS, STEPS_PER_BAR, arpTones, bassRoot, buildSong, chord, chordPcs, clamp01, locate, midiToHz, noteToMidi,
+  padVoicing, parseBar, tempoBetween,
+  type BarData, type DrumHit, type DrumKind, type Layers, type MusicNote, type SectionDef, type SectionName, type StepEvents,
+  type VoiceName, type VoiceNote, type WorldScore, type Chord,
+} from './music_core';
+import { FOREST_SCORE } from './music_forest';
+import { ALIEN_SCORE } from './music_alien';
+import { DUNGEON_SCORE } from './music_dungeon';
+import type { WorldId } from './worlds/ids';
+
+export {
+  SONG_BARS, SONG_STEPS, STEPS_PER_BAR, arpTones, bassRoot, chordPcs, midiToHz, noteToMidi, padVoicing, parseBar,
+};
+export type { BarData, Chord, DrumHit, DrumKind, Layers, MusicNote, SectionName, StepEvents, VoiceName, VoiceNote, WorldScore };
+
 export const BPM_MIN = 110;
 export const BPM_MAX = 140;
-
-export const midiToHz = (m: number): number => 440 * 2 ** ((m - 69) / 12);
 
 /** Do maior (classes de altura). */
 export const C_MAJOR_PCS: readonly number[] = [0, 2, 4, 5, 7, 9, 11];
 
-const PC: Readonly<Record<string, number>> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-
-/** 'E5' -> 76 (C5 = 72). */
-export function noteToMidi(name: string): number {
-  const m = /^([A-G])([#b]?)(-?\d)$/.exec(name);
-  if (!m) throw new Error(`nota invalida: ${name}`);
-  const acc = m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0;
-  return (Number(m[3]) + 1) * 12 + (PC[m[1] as string] as number) + acc;
-}
-
-export interface MusicNote { readonly step: number; readonly midi: number; readonly dur: number }
-
-/** "0:E5:2 2:G5:2" -> notas (passo:nota:duracao em semicolcheias). */
-export function parseBar(src: string): MusicNote[] {
-  return src.trim().split(/\s+/).map((tok) => {
-    const [s, n, d] = tok.split(':');
-    return { step: Number(s), midi: noteToMidi(n as string), dur: Number(d) };
-  });
-}
-
-export interface Chord { readonly name: string; readonly root: number; readonly minor: boolean }
-const chord = (name: string, root: number, minor = false): Chord => ({ name, root, minor });
 const C = chord('C', 0), D_m = chord('Dm', 2, true), E_m = chord('Em', 4, true);
 const F = chord('F', 5), G = chord('G', 7), A_m = chord('Am', 9, true);
-
-/** Notas do acorde: fundamental, terca, quinta (classes de altura). */
-export const chordPcs = (c: Chord): [number, number, number] => [c.root, (c.root + (c.minor ? 3 : 4)) % 12, (c.root + 7) % 12];
-
-export type SectionName = 'A' | 'B' | 'bridge' | 'A2';
-
-interface SectionDef { readonly name: SectionName; readonly chords: readonly Chord[]; readonly melody: readonly string[] }
 
 // Motivo do A: "ta-ta-TAA-ta, TAA ta-ta" (E G A G E . C D) - cantarolavel, sobe e volta.
 const A_MELODY = [
@@ -101,48 +83,14 @@ const SECTIONS: readonly SectionDef[] = [
   },
 ];
 
-export interface BarData {
-  readonly section: SectionName;
-  readonly indexInSection: number;
-  readonly chord: Chord;
-  readonly melody: readonly MusicNote[];
-  /** compassos de respiro da ponte (sem kick/snare) */
-  readonly breakdown: boolean;
-}
-
-export const SONG: readonly BarData[] = SECTIONS.flatMap((s) =>
-  s.chords.map((ch, i): BarData => ({
-    section: s.name,
-    indexInSection: i,
-    chord: ch,
-    melody: parseBar(s.melody[i] as string),
-    breakdown: s.name === 'bridge' && i < 4,
-  })),
-);
+export const SONG: readonly BarData[] = buildSong(SECTIONS);
 
 export const barAt = (bar: number): BarData => SONG[((bar % SONG_BARS) + SONG_BARS) % SONG_BARS] as BarData;
 
 // ----- intensidade -----
 
-const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
-
 /** Andamento em bpm: 110 -> 140 conforme a corrida avanca. */
-export const tempoFor = (intensity: number): number => BPM_MIN + (BPM_MAX - BPM_MIN) * clamp01(intensity);
-
-export interface Layers {
-  readonly hats: boolean;       // chimbal fechado em colcheias
-  readonly hats16: boolean;     // semicolcheias + chimbal aberto
-  readonly clap: boolean;       // palma junto da caixa
-  readonly arp8: boolean;       // arpejo marimba em colcheias
-  readonly arp16: boolean;      // arpejo em semicolcheias
-  readonly crash: boolean;      // prato no inicio de cada secao
-  readonly tamb: boolean;       // pandeiro na contra-batida
-  readonly octave: boolean;     // melodia dobrada na oitava
-  readonly bell: boolean;       // sino agudo sincopado
-  readonly tomFill: boolean;    // viradas de tom
-  readonly bassTier: 0 | 1 | 2; // 0 simples, 1 sincopado, 2 oitavas
-  readonly kickTier: 0 | 1 | 2; // 0 beats 1 e 3, 1 sincopado, 2 "four on the floor"
-}
+export const tempoFor = (intensity: number): number => tempoBetween(BPM_MIN, BPM_MAX, intensity);
 
 export function layersFor(intensityIn: number): Layers {
   const i = clamp01(intensityIn);
@@ -150,17 +98,11 @@ export function layersFor(intensityIn: number): Layers {
   return {
     hats: i >= 0.1, hats16: i >= 0.5, clap: i >= 0.3, arp8: i >= 0.28, arp16: i >= 0.6,
     crash: i >= 0.4, tamb: i >= 0.7, octave: i >= 0.7, bell: i >= 0.85, tomFill: i >= 0.6,
-    bassTier: tier, kickTier: tier,
+    fx: false, bassTier: tier, kickTier: tier,
   };
 }
 
 // ----- eventos por passo -----
-
-export type VoiceName = 'lead' | 'lead2' | 'bass' | 'pad' | 'arp' | 'bell';
-export interface VoiceNote { readonly voice: VoiceName; readonly midi: number; readonly dur: number; readonly vel: number }
-export type DrumKind = 'kick' | 'snare' | 'clap' | 'hat' | 'ohat' | 'tamb' | 'tom' | 'crash';
-export interface DrumHit { readonly kind: DrumKind; readonly vel: number; readonly pitch?: number }
-export interface StepEvents { readonly notes: VoiceNote[]; readonly drums: DrumHit[] }
 
 const KICKS: readonly (readonly number[])[] = [[0, 8], [0, 6, 8, 10], [0, 4, 8, 12]];
 // [passo, grau (0 fund., 1 oitava, 2 quinta), duracao]
@@ -171,24 +113,10 @@ const BASS: readonly (readonly (readonly [number, number, number])[])[] = [
 ];
 const ARP_SEQ: readonly number[] = [0, 1, 2, 3, 2, 1, 2, 1, 0, 1, 2, 3, 2, 3, 2, 1];
 
-/** Fundamental do baixo (C2..B2). */
-export const bassRoot = (c: Chord): number => 36 + c.root;
-/** Acorde fechado do pad em 55..66. */
-export function padVoicing(c: Chord): number[] {
-  return chordPcs(c).map((pc) => 55 + ((pc - 55) % 12 + 12) % 12).sort((a, b) => a - b);
-}
-/** Tons do arpejo (fundamental, terca, quinta, oitava) a partir de C4. */
-export const arpTones = (c: Chord): number[] => {
-  const base = 60 + c.root;
-  return [base, base + (c.minor ? 3 : 4), base + 7, base + 12];
-};
-
 export function stepEvents(step: number, intensityIn: number): StepEvents {
   const i = clamp01(intensityIn);
   const L = layersFor(i);
-  const total = ((Math.floor(step) % SONG_STEPS) + SONG_STEPS) % SONG_STEPS;
-  const barIdx = Math.floor(total / STEPS_PER_BAR);
-  const s = total % STEPS_PER_BAR;
+  const { barIdx, s } = locate(step);
   const bar = SONG[barIdx] as BarData;
   const notes: VoiceNote[] = [];
   const drums: DrumHit[] = [];
@@ -255,3 +183,21 @@ export function stepEvents(step: number, intensityIn: number): StepEvents {
 
   return { notes, drums };
 }
+
+// ----- partituras por mundo -----
+
+const DAY_SCORE: WorldScore = {
+  world: 'day', bpmMin: BPM_MIN, bpmMax: BPM_MAX, scalePcs: C_MAJOR_PCS, swing: 0, song: SONG,
+  tempo: tempoFor, layers: layersFor, step: stepEvents,
+};
+
+const SCORES: Readonly<Record<WorldId, WorldScore>> = {
+  day: DAY_SCORE, forest: FOREST_SCORE, alien: ALIEN_SCORE, dungeon: DUNGEON_SCORE,
+};
+
+/** Partitura (forma, escala, andamento, eventos por passo) de um mundo. `day` e a trilha original. */
+export const scoreFor = (world: WorldId): WorldScore => SCORES[world] ?? DAY_SCORE;
+/** O que toca no passo `step` do mundo `world` na intensidade dada (puro e deterministico). */
+export const stepFor = (world: WorldId, step: number, intensity: number): StepEvents => scoreFor(world).step(step, intensity);
+export const tempoForWorld = (world: WorldId, intensity: number): number => scoreFor(world).tempo(intensity);
+export const layersForWorld = (world: WorldId, intensity: number): Layers => scoreFor(world).layers(intensity);

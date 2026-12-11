@@ -1,5 +1,11 @@
 import type { SimEvent } from '../core/sim';
-import { BPM_MIN, STEPS_PER_BAR, midiToHz, stepEvents, tempoFor, type DrumHit, type VoiceNote } from './music';
+import { STEPS_PER_BAR, midiToHz, scoreFor, type DrumHit, type VoiceNote, type WorldScore } from './music';
+import { SynthKit, mulberry32, pulseWave, type WorldVoices } from './audio_kit';
+import { ForestVoices } from './audio_forest';
+import { AlienVoices } from './audio_alien';
+import { DungeonVoices } from './audio_dungeon';
+import { playWorldSfx } from './audio_sfx';
+import { DEFAULT_WORLD, isWorldId, type WorldId } from './worlds/ids';
 
 export { midiToHz };
 
@@ -29,6 +35,11 @@ export function eventToSfx(e: SimEvent): SfxCall | null {
     case 'joined': return { name: 'join' };
     case 'multiplier': return { name: 'multiplier', param: e.value };
     case 'teamBonus': return { name: 'bonus' };
+    case 'bossStart': return { name: 'milestone', param: 75 };
+    case 'bossFight': return { name: 'go' };
+    case 'bossHit': return { name: 'coin', param: Math.min(6, 2 + e.step) };
+    case 'bossPlayerDone': return { name: 'bonus' };
+    case 'bossDefeated': return e.tired ? { name: 'revive' } : { name: 'fanfare' };
     default: return null;
   }
 }
@@ -42,22 +53,12 @@ const TICK_MS = 30;          // periodo do agendador
 const TEMPO_TAU = 1.5;       // s: suavizacao da mudanca de andamento
 const MUSIC_LEVEL = 0.62;    // ganho do bus da musica (abaixo dos SFX)
 
-/** PRNG deterministico (renders offline repetiveis). */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const impulseCache = new WeakMap<BaseAudioContext, AudioBuffer>();
+const impulseCache = new WeakMap<BaseAudioContext, Map<number, AudioBuffer>>();
 /** Reverb curto e "de sala": ruido decrescente e cada vez mais escuro. */
 export function makeImpulse(ctx: BaseAudioContext, seconds = 1.2): AudioBuffer {
-  const cached = impulseCache.get(ctx);
+  const perCtx = impulseCache.get(ctx) ?? new Map<number, AudioBuffer>();
+  impulseCache.set(ctx, perCtx);
+  const cached = perCtx.get(seconds);
   if (cached) return cached;
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
@@ -71,23 +72,43 @@ export function makeImpulse(ctx: BaseAudioContext, seconds = 1.2): AudioBuffer {
       d[i] = y * (1 - p) ** 2.6 * (i < 200 ? i / 200 : 1);
     }
   }
-  impulseCache.set(ctx, buf);
+  perCtx.set(seconds, buf);
   return buf;
 }
 
-/** Onda de pulso com ciclo de trabalho `duty` (PeriodicWave). */
-function pulseWave(ctx: BaseAudioContext, duty: number): PeriodicWave {
-  const N = 48;
-  const real = new Float32Array(N + 1);
-  const imag = new Float32Array(N + 1);
-  for (let n = 1; n <= N; n++) {
-    real[n] = (2 * Math.sin(2 * Math.PI * n * duty)) / (Math.PI * n);
-    imag[n] = (2 * (1 - Math.cos(2 * Math.PI * n * duty))) / (Math.PI * n);
-  }
-  return ctx.createPeriodicWave(real, imag);
+export interface MusicStats { steps: number; notes: number; drums: number; skipped: number }
+
+type BusLevels = readonly [dry: number, delaySend: number, verbSend: number];
+interface WorldMix {
+  readonly buses: Readonly<Record<'lead' | 'bass' | 'pad' | 'arp' | 'drum', BusLevels>>;
+  readonly delayFb: number; readonly delayLp: number; readonly delayRet: number;
+  readonly verbSeconds: number; readonly verbRet: number;
+  /** ajuste fino de volume do mundo (medido offline, ver relatorio) */
+  readonly trim: number;
 }
 
-export interface MusicStats { steps: number; notes: number; drums: number; skipped: number }
+/** Mixagem por mundo. `day` mantem exatamente os valores originais. */
+const WORLD_MIX: Readonly<Record<WorldId, WorldMix>> = {
+  day: {
+    buses: { lead: [0.95, 0.3, 0.18], bass: [1.0, 0, 0], pad: [0.8, 0, 0.35], arp: [0.8, 0.25, 0.22], drum: [0.95, 0, 0] },
+    delayFb: 0.3, delayLp: 2400, delayRet: 0.34, verbSeconds: 1.2, verbRet: 0.5, trim: 1,
+  },
+  // cordas com reverb longo, eco curto e escuro
+  forest: {
+    buses: { lead: [0.95, 0.2, 0.3], bass: [1.0, 0, 0], pad: [0.8, 0, 0.75], arp: [0.8, 0.15, 0.4], drum: [0.95, 0, 0.12] },
+    delayFb: 0.22, delayLp: 1800, delayRet: 0.22, verbSeconds: 3, verbRet: 0.7, trim: 1,
+  },
+  // eco longo e brilhante
+  alien: {
+    buses: { lead: [0.9, 0.35, 0.2], bass: [1.0, 0, 0], pad: [0.8, 0.2, 0.5], arp: [0.8, 0.45, 0.25], drum: [0.95, 0, 0.08] },
+    delayFb: 0.42, delayLp: 3200, delayRet: 0.42, verbSeconds: 1.8, verbRet: 0.45, trim: 1,
+  },
+  // eco de caverna
+  dungeon: {
+    buses: { lead: [0.9, 0.2, 0.35], bass: [1.0, 0, 0], pad: [0.8, 0, 0.6], arp: [0.8, 0.2, 0.4], drum: [0.95, 0, 0.2] },
+    delayFb: 0.28, delayLp: 2000, delayRet: 0.3, verbSeconds: 3.6, verbRet: 0.8, trim: 1,
+  },
+};
 
 export class MusicEngine {
   readonly stats: MusicStats = { steps: 0, notes: 0, drums: 0, skipped: 0 };
@@ -95,6 +116,8 @@ export class MusicEngine {
   readonly bus: GainNode;
   private readonly mix: GainNode;
   private readonly buses: Record<'lead' | 'bass' | 'pad' | 'arp' | 'drum', GainNode>;
+  private readonly score: WorldScore;
+  private readonly voices: WorldVoices | null;
   private readonly delay: DelayNode;
   private readonly noiseBuf: AudioBuffer;
   private readonly pulse25: PeriodicWave;
@@ -102,15 +125,19 @@ export class MusicEngine {
   private verbDrumSend!: GainNode;
   private step = 0;
   private nextTime = 0;
-  private bpm = BPM_MIN;
+  private bpm: number;
   private intensity = 0;
   private panFlip = 1;
+  private readonly kit: SynthKit;
   private stopped = false;
 
-  constructor(private readonly ctx: BaseAudioContext, out: AudioNode, level = MUSIC_LEVEL) {
+  constructor(private readonly ctx: BaseAudioContext, out: AudioNode, level = MUSIC_LEVEL, readonly world: WorldId = DEFAULT_WORLD) {
+    const mixDef = WORLD_MIX[world] ?? WORLD_MIX.day;
+    this.score = scoreFor(world);
+    this.bpm = this.score.bpmMin;
     const mk = <T extends AudioNode>(n: T): T => { this.nodes.push(n); return n; };
     this.bus = mk(ctx.createGain());
-    this.bus.gain.value = level;
+    this.bus.gain.value = level * mixDef.trim;
     this.bus.connect(out);
     // "cola" do bus: compressor suave para a mix nunca estourar
     const comp = mk(ctx.createDynamicsCompressor());
@@ -120,14 +147,14 @@ export class MusicEngine {
 
     // efeitos: eco com feedback curto + reverb leve
     this.delay = mk(ctx.createDelay(1));
-    this.delay.delayTime.value = 60 / BPM_MIN / 4 * 3;
-    const fb = mk(ctx.createGain()); fb.gain.value = 0.3;
-    const fbLp = mk(ctx.createBiquadFilter()); fbLp.type = 'lowpass'; fbLp.frequency.value = 2400;
+    this.delay.delayTime.value = 60 / this.score.bpmMin / 4 * 3;
+    const fb = mk(ctx.createGain()); fb.gain.value = mixDef.delayFb;
+    const fbLp = mk(ctx.createBiquadFilter()); fbLp.type = 'lowpass'; fbLp.frequency.value = mixDef.delayLp;
     this.delay.connect(fbLp).connect(fb).connect(this.delay);
-    const delayRet = mk(ctx.createGain()); delayRet.gain.value = 0.34;
+    const delayRet = mk(ctx.createGain()); delayRet.gain.value = mixDef.delayRet;
     this.delay.connect(delayRet).connect(this.mix);
-    const verb = mk(ctx.createConvolver()); verb.buffer = makeImpulse(ctx);
-    const verbRet = mk(ctx.createGain()); verbRet.gain.value = 0.5;
+    const verb = mk(ctx.createConvolver()); verb.buffer = makeImpulse(ctx, mixDef.verbSeconds);
+    const verbRet = mk(ctx.createGain()); verbRet.gain.value = mixDef.verbRet;
     verb.connect(verbRet).connect(this.mix);
 
     const bus = (dry: number, dl: number, vb: number): GainNode => {
@@ -137,12 +164,9 @@ export class MusicEngine {
       if (vb > 0) { const s = mk(ctx.createGain()); s.gain.value = vb; g.connect(s).connect(verb); }
       return g;
     };
+    const lv = mixDef.buses;
     this.buses = {
-      lead: bus(0.95, 0.3, 0.18),
-      bass: bus(1.0, 0, 0),
-      pad: bus(0.8, 0, 0.35),
-      arp: bus(0.8, 0.25, 0.22),
-      drum: bus(0.95, 0, 0),
+      lead: bus(...lv.lead), bass: bus(...lv.bass), pad: bus(...lv.pad), arp: bus(...lv.arp), drum: bus(...lv.drum),
     };
     this.verbDrumSend = mk(ctx.createGain()); this.verbDrumSend.gain.value = 0.9;
     this.verbDrumSend.connect(verb);
@@ -154,6 +178,10 @@ export class MusicEngine {
     const nd = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < len; i++) nd[i] = rnd() * 2 - 1;
     this.pulse25 = pulseWave(ctx, 0.25);
+    this.kit = new SynthKit(ctx, this.buses, this.verbDrumSend, this.noiseBuf);
+    this.voices = world === 'forest' ? new ForestVoices(this.kit)
+      : world === 'alien' ? new AlienVoices(this.kit)
+      : world === 'dungeon' ? new DungeonVoices(this.kit) : null;
   }
 
   setIntensity(v: number): void { this.intensity = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0)); }
@@ -164,9 +192,12 @@ export class MusicEngine {
   /** Comeca a trilha em `at` (stinger de ~0.45 s e depois o groove). */
   start(at: number, withStinger = true): void {
     this.step = 0;
-    this.bpm = tempoFor(this.intensity);
+    this.bpm = this.score.tempo(this.intensity);
     this.nextTime = at;
-    if (withStinger) {
+    if (withStinger && this.voices) {
+      this.voices.stinger(at);
+      this.nextTime = at + 0.45;
+    } else if (withStinger) {
       [72, 76, 79, 84].forEach((m, i) => this.arp(at + i * 0.085, m, i === 3 ? 0.95 : 0.7, 0.4));
       this.crash(at + 0.255, 0.5);
       this.nextTime = at + 0.45;
@@ -183,7 +214,7 @@ export class MusicEngine {
       else this.stats.skipped++;
       this.nextTime += stepDur;
       this.step++;
-      this.bpm += (tempoFor(this.intensity) - this.bpm) * (1 - Math.exp(-stepDur / TEMPO_TAU));
+      this.bpm += (this.score.tempo(this.intensity) - this.bpm) * (1 - Math.exp(-stepDur / TEMPO_TAU));
     }
   }
 
@@ -199,11 +230,13 @@ export class MusicEngine {
 
   // ----- passo -----
   private playStep(t: number, stepDur: number): void {
-    const ev = stepEvents(this.step, this.intensity);
+    const ev = this.score.step(this.step, this.intensity);
     this.stats.steps++;
     if (this.step % STEPS_PER_BAR === 0) this.delay.delayTime.setTargetAtTime(stepDur * 3, t, 0.5);
-    for (const n of ev.notes) this.playNote(t, stepDur, n);
-    for (const d of ev.drums) this.playDrum(t, d);
+    // balanco: os passos impares chegam um pouco depois (0 = reto, como no dia)
+    const at = this.step % 2 === 1 ? t + this.score.swing * stepDur : t;
+    for (const n of ev.notes) this.voices ? this.voices.note(at, stepDur, n) : this.playNote(at, stepDur, n);
+    for (const d of ev.drums) this.voices ? this.voices.drum(at, d) : this.playDrum(at, d);
     this.stats.notes += ev.notes.length;
     this.stats.drums += ev.drums.length;
   }
@@ -234,45 +267,16 @@ export class MusicEngine {
   }
 
   // ----- helpers de sintese -----
-  /** ADSR exponencial; devolve o instante em que o som termina. */
+  // helpers: delegam ao kit compartilhado com os bancos de vozes dos outros mundos
   private adsr(g: AudioParam, t: number, dur: number, peak: number, a: number, d: number, s: number, r: number): number {
-    const hold = Math.max(dur, a + d + 0.01);
-    g.setValueAtTime(0.0001, t);
-    g.linearRampToValueAtTime(peak, t + a);
-    g.exponentialRampToValueAtTime(Math.max(peak * s, 0.0001), t + a + d);
-    g.setValueAtTime(Math.max(peak * s, 0.0001), t + hold);
-    g.exponentialRampToValueAtTime(0.0001, t + hold + r);
-    return t + hold + r;
+    return this.kit.adsr(g, t, dur, peak, a, d, s, r);
   }
-
   private osc(type: OscillatorType | PeriodicWave, f: number, t0: number, t1: number, detune = 0): OscillatorNode {
-    const o = this.ctx.createOscillator();
-    if (typeof type === 'string') o.type = type as Exclude<OscillatorType, 'custom'>; else o.setPeriodicWave(type);
-    o.frequency.value = f;
-    o.detune.value = detune;
-    o.start(t0);
-    o.stop(t1);
-    return o;
+    return this.kit.osc(type, f, t0, t1, detune);
   }
-
-  /** Desconecta o final do ramo quando o oscilador de referencia termina. */
-  private reap(src: AudioScheduledSourceNode, ...nodes: AudioNode[]): void {
-    src.onended = () => { for (const n of nodes) n.disconnect(); };
-  }
-
-  private pan(v: number): StereoPannerNode {
-    const p = this.ctx.createStereoPanner();
-    p.pan.value = v;
-    return p;
-  }
-
-  private noiseSrc(t: number, dur: number): AudioBufferSourceNode {
-    const s = this.ctx.createBufferSource();
-    s.buffer = this.noiseBuf;
-    s.start(t, (t * 7.31) % 1.4);
-    s.stop(t + dur);
-    return s;
-  }
+  private reap(src: AudioScheduledSourceNode, ...nodes: AudioNode[]): void { this.kit.reap(src, ...nodes); }
+  private pan(v: number): StereoPannerNode { return this.kit.pan(v); }
+  private noiseSrc(t: number, dur: number): AudioBufferSourceNode { return this.kit.noiseSrc(t, dur); }
 
   // ----- vozes melodicas -----
   /** Lead "toy piano/chiptune": dois pulsos 25% levemente desafinados + triangulo + clique. */
@@ -487,11 +491,14 @@ export class GameAudio {
   private intensity = 0;
   private playing = false;
   private musicWanted = false; // a rodada pediu musica antes do audio ser liberado
+  private world: WorldId = DEFAULT_WORLD;
   muted: boolean;
 
   constructor() {
     this.muted = localStorage.getItem('kidsrun.muted') === '1';
   }
+
+  get currentWorld(): WorldId { return this.world; }
 
   get unlocked(): boolean { return this.ctx?.state === 'running'; }
 
@@ -573,6 +580,10 @@ export class GameAudio {
 
   sfx(name: SfxName, param = 0): void {
     if (!this.unlocked) return;
+    if (this.world !== 'day' && playWorldSfx(this.world, name, param, {
+      tone: (f, d, ty, v, w, sl) => this.tone(f, d, ty, v, w, sl),
+      noise: (d, v, lp, w) => this.noise(d, v, lp, w),
+    })) return;
     switch (name) {
       case 'jump': this.tone(300, 0.18, 'square', 0.15, 0, 700); break;
       case 'land': this.noise(0.08, 0.25, 500); break;
@@ -604,6 +615,21 @@ export class GameAudio {
     this.engine?.setIntensity(this.intensity);
   }
 
+  /**
+   * Muda o mundo (trilha e timbre dos efeitos). Com musica tocando, troca com fade curto e recomeca na
+   * secao A; senao so guarda o mundo para o proximo startMusic. Ids desconhecidos sao ignorados.
+   */
+  setWorld(id: WorldId): void {
+    if (!isWorldId(id) || id === this.world) return;
+    this.world = id;
+    if (!this.playing || !this.ctx || !this.musicBus) return;
+    this.engine?.stop(0.35);
+    const engine = new MusicEngine(this.ctx, this.musicBus, MUSIC_LEVEL, id);
+    engine.setIntensity(this.intensity);
+    engine.start(this.ctx.currentTime + 0.3);
+    this.engine = engine;
+  }
+
   startMusic(): void {
     this.musicWanted = true;
     this.beginMusic();
@@ -612,7 +638,7 @@ export class GameAudio {
   private beginMusic(): void {
     if (this.playing || !this.ctx || !this.musicBus) return;
     this.playing = true;
-    const engine = new MusicEngine(this.ctx, this.musicBus);
+    const engine = new MusicEngine(this.ctx, this.musicBus, MUSIC_LEVEL, this.world);
     engine.setIntensity(this.intensity);
     engine.start(this.ctx.currentTime + 0.08);
     this.engine = engine;
