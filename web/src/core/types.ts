@@ -5,6 +5,8 @@ export interface Person {
   readonly id: number;
   readonly kp: readonly Keypoint[]; // COCO-17
   readonly box: readonly [number, number, number, number];
+  /** Cor do torso (Lab 0..255), quando o servidor consegue medir. */
+  readonly sig?: readonly [number, number, number];
 }
 
 export interface PosesMessage {

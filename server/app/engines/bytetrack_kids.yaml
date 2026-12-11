@@ -1,0 +1,10 @@
+# ByteTrack ajustado para o Kids Run: criancas se cruzam e se tapam.
+# track_buffer maior = o rastreador segura o ID por ~4 s (a ~20 fps) antes de dar a pessoa por perdida,
+# em vez de ~1,5 s (padrao 30), entao o mesmo ID volta quando a crianca reaparece atras da outra.
+tracker_type: bytetrack
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.3
+track_buffer: 90
+match_thresh: 0.8
+fuse_score: True

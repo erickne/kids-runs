@@ -5,7 +5,16 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from dataclasses import replace
+from pathlib import Path
+
 from ..models import NUM_KEYPOINTS, InferResult, Person
+from .appearance import torso_signature
+
+TRACKER_CONFIG = str(Path(__file__).with_name("bytetrack_kids.yaml"))
+# O ByteTrack so usa deteccoes fracas (a 2a associacao, que ajuda na oclusao) se elas chegam ate ele:
+# o limite do detector fica baixo e `track_high_thresh`/`new_track_thresh` filtram quem entra como pessoa nova.
+TRACK_DETECT_CONF = 0.15
 
 
 def results_to_people(
@@ -14,6 +23,7 @@ def results_to_people(
     kconf: np.ndarray | None,
     boxes_xyxyn: np.ndarray,
     max_people: int = 8,
+    frame_bgr: np.ndarray | None = None,
 ) -> tuple[Person, ...]:
     """Converte a saida do ultralytics em Person. Pessoas sem ID de tracker sao descartadas
     (ainda nao confirmadas pelo ByteTrack)."""
@@ -32,7 +42,10 @@ def results_to_people(
         b = boxes_xyxyn[i]
         people.append(Person(id=int(pid), keypoints=tuple(kps), box=(float(b[0]), float(b[1]), float(b[2]), float(b[3]))))
     people.sort(key=lambda p: p.id)
-    return tuple(people[:max_people])
+    people = people[:max_people]
+    if frame_bgr is not None:  # so para quem vai ser enviado
+        people = [replace(p, sig=torso_signature(frame_bgr, p.keypoints)) for p in people]
+    return tuple(people)
 
 
 def resolve_device(requested: str) -> str:
@@ -79,10 +92,14 @@ class YoloPoseEngine:
         frame = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError("JPEG invalido")
+        return self.infer_frame(frame)
+
+    def infer_frame(self, frame: np.ndarray) -> InferResult:
+        """Inferencia direto no array BGR (sem encode/decode JPEG)."""
         h, w = frame.shape[:2]
         res = self._model.track(
-            frame, persist=True, tracker="bytetrack.yaml", device=self.device,
-            imgsz=self.imgsz, conf=self.conf, half=self._half, verbose=False,
+            frame, persist=True, tracker=TRACKER_CONFIG, device=self.device,
+            imgsz=self.imgsz, conf=min(self.conf, TRACK_DETECT_CONF), half=self._half, verbose=False,
         )[0]
         if res.boxes is None or res.keypoints is None or res.boxes.id is None:
             return InferResult(people=(), width=w, height=h)
@@ -92,5 +109,6 @@ class YoloPoseEngine:
             res.keypoints.xyn.cpu().numpy(),
             kconf,
             res.boxes.xyxyn.cpu().numpy(),
+            frame_bgr=frame,
         )
         return InferResult(people=people, width=w, height=h)

@@ -13,7 +13,11 @@ function parsePerson(raw: unknown): Person | null {
   const kp = o.kp.map((k) => (Array.isArray(k) && k.length === 3 && k.every(isNum) ? ([k[0], k[1], k[2]] as const) : null));
   if (kp.some((k) => k === null)) return null;
   if (!o.box.every(isNum)) return null;
-  return { id: o.id, kp: kp as Person['kp'], box: [o.box[0], o.box[1], o.box[2], o.box[3]] as Person['box'] };
+  const base = { id: o.id, kp: kp as Person['kp'], box: [o.box[0], o.box[1], o.box[2], o.box[3]] as Person['box'] };
+  // assinatura de cor do torso (opcional): so aceita se vier bem formada
+  const s = o.sig;
+  if (Array.isArray(s) && s.length === 3 && s.every(isNum)) return { ...base, sig: [s[0], s[1], s[2]] as [number, number, number] };
+  return base;
 }
 
 /** Valida e converte uma mensagem JSON do servidor. Devolve null se estiver mal formada. */

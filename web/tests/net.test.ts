@@ -58,3 +58,19 @@ describe('wsUrl / encodeFrame / backoff', () => {
     expect([0, 1, 2, 3, 4, 9].map(backoffMs)).toEqual([400, 800, 1600, 3000, 3000, 3000]);
   });
 });
+
+describe('assinatura de cor (sig)', () => {
+  const kp = Array.from({ length: 17 }, () => [0.5, 0.5, 0.9]);
+  const msg = (sig: unknown) => JSON.stringify({ type: 'poses', seq: 1, t: 0, w: 640, h: 480, people: [{ id: 1, kp, box: [0, 0, 1, 1], sig }] });
+
+  it('repassa o sig bem formado', () => {
+    const m = parseServerMessage(msg([120, 150, 130]));
+    expect(m && m.type === 'poses' ? m.people[0]?.sig : null).toEqual([120, 150, 130]);
+  });
+
+  it('ignora sig malformado sem descartar a pessoa', () => {
+    const m = parseServerMessage(msg(['x', 1, 2]));
+    expect(m && m.type === 'poses' ? m.people[0]?.id : null).toBe(1);
+    expect(m && m.type === 'poses' ? m.people[0]?.sig : 'x').toBeUndefined();
+  });
+});

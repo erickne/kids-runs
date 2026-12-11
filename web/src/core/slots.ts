@@ -1,6 +1,14 @@
 import { DEFAULT_GESTURES, GestureTracker, type GestureConfig, type GestureOutput } from './gestures';
+import { SIG_SAME, SWAP_MARGIN, blendSig, sigDistance, type Signature } from './appearance';
 import { armsRaised, bodyX } from './skeleton';
 import { MAX_PLAYERS, type Person } from './types';
+
+/** Distancia maxima em x (imagem 0..1) para reatar por cor; cruzar com outra crianca pode afastar bastante. */
+const SIG_MAX_DX = 0.5;
+/** Tempo seguido de evidencia antes de trocar IDs, para nao reagir a um quadro ruim. */
+const SWAP_HOLD_SEC = 0.25;
+/** Teto do dt contado como evidencia: um quadro atrasado nao pode pular a espera sozinho. */
+const MAX_VOTE_DT = 0.1;
 
 export type SlotState = 'empty' | 'calibrating' | 'active' | 'ghost';
 
@@ -22,7 +30,8 @@ export type SlotEvent =
   | { type: 'calibrated'; slot: number }
   | { type: 'ghost'; slot: number }
   | { type: 'reattached'; slot: number }
-  | { type: 'released'; slot: number };
+  | { type: 'released'; slot: number }
+  | { type: 'swapped'; slots: readonly [number, number] };
 
 export interface SlotFrame {
   readonly slot: number;
@@ -42,6 +51,8 @@ interface Slot {
   ghostSince: number;
   settle: number;
   wasCalibrated: boolean;
+  /** cor media da roupa do jogador (para reidentificar apos cruzamentos) */
+  sig: Signature | null;
 }
 
 const EMPTY_GESTURE: GestureOutput = {
@@ -53,6 +64,8 @@ export class SlotManager {
   private readonly slots: Slot[];
   private readonly raisedSince = new Map<number, number>();
   private flipX: boolean;
+  /** quadros seguidos em que o par trocado explica melhor as cores (por par de slots) */
+  private readonly swapVotes = new Map<string, number>();
 
   constructor(cfg: Partial<SlotConfig> = {}, maxPlayers = MAX_PLAYERS) {
     this.cfg = { ...DEFAULT_SLOTS, ...cfg };
@@ -63,7 +76,7 @@ export class SlotManager {
   private emptySlot(): Slot {
     return {
       state: 'empty', trackerId: null, tracker: new GestureTracker({ ...this.cfg.gestures, flipX: this.flipX }),
-      lastRawX: 0.5, lastSeen: 0, ghostSince: 0, settle: 0, wasCalibrated: false,
+      lastRawX: 0.5, lastSeen: 0, ghostSince: 0, settle: 0, wasCalibrated: false, sig: null,
     };
   }
 
@@ -91,6 +104,7 @@ export class SlotManager {
     const blocked = opts.blocked ?? new Set<number>();
     const events: SlotEvent[] = [];
     const byId = new Map(people.map((p) => [p.id, p] as const));
+    events.push(...this.fixSwappedIds(byId, dt));
     const boundIds = new Set(this.slots.filter((s) => s.trackerId !== null).map((s) => s.trackerId as number));
 
     // 1) quem tem slot: atualiza presenca / ghost / liberacao
@@ -101,6 +115,7 @@ export class SlotManager {
       if (person) {
         s.lastSeen = now;
         s.lastRawX = bodyX(person);
+        if (person.sig && !this.hasPendingSwap(i)) s.sig = s.sig === null ? person.sig : sigDistance(s.sig, person.sig) < SIG_SAME ? blendSig(s.sig, person.sig) : s.sig;
         if (s.state === 'ghost') { s.state = s.wasCalibrated ? 'active' : 'calibrating'; events.push({ type: 'reattached', slot: i }); }
       } else {
         const away = now - s.lastSeen;
@@ -121,7 +136,7 @@ export class SlotManager {
       const raised = armsRaised(p);
       if (!raised) this.raisedSince.delete(p.id);
 
-      const ghostIdx = this.nearestGhost(bodyX(p));
+      const ghostIdx = this.nearestGhost(bodyX(p), p.sig ?? null);
       if (ghostIdx !== null) {
         const s = this.slots[ghostIdx] as Slot;
         s.trackerId = p.id;
@@ -174,15 +189,78 @@ export class SlotManager {
     return { frames, events };
   }
 
-  private nearestGhost(rawX: number): number | null {
+  /**
+   * Ghost mais provavel para quem acabou de aparecer. Com assinatura de roupa dos dois lados, a cor decide
+   * (a posicao so desempata e pode estar longe, pois a crianca cruzou com outra); senao vale so a posicao.
+   */
+  private nearestGhost(rawX: number, sig: Signature | null): number | null {
     let best: number | null = null;
-    let bestD = this.cfg.reattachDistance;
+    let bestCost = Infinity;
     this.slots.forEach((s, i) => {
       if (s.state !== 'ghost') return;
-      const d = Math.abs(s.lastRawX - rawX);
-      if (d <= bestD) { bestD = d; best = i; }
+      const dx = Math.abs(s.lastRawX - rawX);
+      let cost: number;
+      if (sig && s.sig) {
+        const ds = sigDistance(s.sig, sig);
+        if (ds > SIG_SAME || dx > SIG_MAX_DX) return;
+        cost = ds / SIG_SAME + dx / SIG_MAX_DX;
+      } else {
+        if (dx > this.cfg.reattachDistance) return;
+        cost = dx / this.cfg.reattachDistance;
+      }
+      if (cost < bestCost) { bestCost = cost; best = i; }
     });
     return best;
+  }
+
+  /**
+   * O ByteTrack pode trocar os IDs quando duas criancas se tapam. Se a cor da roupa de cada jogador
+   * combina claramente melhor com a pessoa do outro por alguns quadros seguidos, troca os vinculos.
+   */
+  private hasPendingSwap(slot: number): boolean {
+    for (const k of this.swapVotes.keys()) {
+      const [a, b] = k.split('-').map(Number);
+      if (a === slot || b === slot) return true;
+    }
+    return false;
+  }
+
+  private fixSwappedIds(byId: ReadonlyMap<number, Person>, rawDt: number): SlotEvent[] {
+    const dt = Math.min(rawDt, MAX_VOTE_DT);
+    const live: { i: number; s: Slot; p: Person }[] = [];
+    this.slots.forEach((s, i) => {
+      if (s.state === 'empty' || s.state === 'ghost' || s.trackerId === null || s.sig === null) return;
+      const p = byId.get(s.trackerId);
+      if (p?.sig) live.push({ i, s, p });
+    });
+    const seen = new Set<string>();
+    for (let a = 0; a < live.length; a++) {
+      for (let b = a + 1; b < live.length; b++) {
+        const A = live[a] as (typeof live)[number];
+        const B = live[b] as (typeof live)[number];
+        const key = `${A.i}-${B.i}`;
+        seen.add(key);
+        const cur = sigDistance(A.s.sig as Signature, A.p.sig as Signature) + sigDistance(B.s.sig as Signature, B.p.sig as Signature);
+        const swapped = sigDistance(A.s.sig as Signature, B.p.sig as Signature) + sigDistance(B.s.sig as Signature, A.p.sig as Signature);
+        if (cur - swapped <= SWAP_MARGIN) { this.swapVotes.delete(key); continue; }
+        const held = (this.swapVotes.get(key) ?? 0) + dt;
+        if (held < SWAP_HOLD_SEC) { this.swapVotes.set(key, held); continue; }
+        this.swapVotes.delete(key);
+        const t = A.s.trackerId;
+        A.s.trackerId = B.s.trackerId;
+        B.s.trackerId = t;
+        A.s.lastRawX = bodyX(B.p);
+        B.s.lastRawX = bodyX(A.p);
+        // o detector de gestos de cada slot ainda tem o estado da outra crianca: zera o que e transitorio
+        for (const s of [A.s, B.s]) {
+          if (s.state === 'calibrating') s.tracker.beginCalibration(); else s.tracker.retainCalibration();
+        }
+        this.swapVotes.clear();
+        return [{ type: 'swapped', slots: [A.i, B.i] }]; // `live` ficou desatualizado: o proximo quadro reavalia
+      }
+    }
+    for (const k of [...this.swapVotes.keys()]) if (!seen.has(k)) this.swapVotes.delete(k);
+    return [];
   }
 
   private frame(slot: number, s: Slot, person: Person | null, gesture: GestureOutput): SlotFrame {

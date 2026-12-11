@@ -19,6 +19,8 @@ export class GameController {
   readonly keyboard = new KeyboardInput();
   frames: SlotFrame[] = [];
   slotEvents: SlotEvent[] = [];
+  /** Historico recente de eventos dos jogadores (entrada, fantasma, troca de IDs...) para diagnosticar bugs. */
+  readonly eventLog: { t: number; dist: number; event: SlotEvent; trackerIds: (number | null)[] }[] = [];
   private people: readonly Person[] = [];
   private readonly kbOwned = new Set<number>();
   private readonly keyboardEnabled: boolean;
@@ -71,6 +73,11 @@ export class GameController {
     const { frames, events: slotEvents } = this.slots.update(now, dt, this.people, { allowJoin: lobby, blocked: this.kbOwned });
     this.frames = frames;
     this.slotEvents = slotEvents;
+    for (const event of slotEvents) {
+      this.eventLog.push({ t: Math.round(now * 100) / 100, dist: Math.round(this.sim.dist), event, trackerIds: frames.map((f) => f.trackerId) });
+      if (this.eventLog.length > 200) this.eventLog.shift();
+      console.info('[slots]', JSON.stringify(event), 'ids', frames.map((f) => f.trackerId).join(','));
+    }
     for (const e of slotEvents) {
       if (e.type === 'joined') events.push(...this.sim.join(e.slot));
       else if (e.type === 'released') events.push(...this.sim.leave(e.slot));
