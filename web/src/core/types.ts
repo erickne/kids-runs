@@ -37,7 +37,14 @@ export interface StatsMessage {
   readonly rtt: number | null;
 }
 
-export type ServerMessage = PosesMessage | SettingsMessage | ControlMessage | StatsMessage | { type: 'error'; message: string };
+/** Fonte de poses ativa no servidor: celular (camera) ou webcam do notebook. */
+export interface SourceMessage {
+  readonly type: 'source';
+  readonly source: string;
+  readonly options: readonly string[];
+}
+
+export type ServerMessage = PosesMessage | SettingsMessage | ControlMessage | StatsMessage | SourceMessage | { type: 'error'; message: string };
 
 /** Indices COCO-17. */
 export const KP = {

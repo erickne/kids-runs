@@ -69,6 +69,9 @@ async def run_camera_session(ws: WebSocket, engine: PoseEngine, hub: Hub, execut
     async def worker() -> None:
         while True:
             frame = await slot.take()
+            if not hub.phone_enabled:  # fonte ativa e outra (ex.: webcam): ignora o celular para nao misturar poses
+                await ws.send_text(json.dumps({"type": "ack", "seq": frame.seq, "ignored": True}))
+                continue
             started = time.perf_counter()
             try:
                 result = await loop.run_in_executor(executor, engine.infer, frame.jpeg)

@@ -15,6 +15,7 @@ SEND_TIMEOUT_S = 1.0
 @dataclass
 class Hub:
     settings: RuntimeSettings = field(default_factory=RuntimeSettings)
+    phone_enabled: bool = True  # False quando a fonte ativa e a webcam: quadros do celular sao ignorados (nao misturam poses)
     _views: dict[WebSocket, bool] = field(default_factory=dict)  # ws -> quer video?
 
     @property

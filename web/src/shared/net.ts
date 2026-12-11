@@ -37,6 +37,9 @@ export function parseServerMessage(text: string): ServerMessage | null {
     }
     case 'settings':
       return typeof m.flipX === 'boolean' ? { type: 'settings', flipX: m.flipX, showSkeleton: m.showSkeleton !== false } : null;
+    case 'source':
+      return typeof m.source === 'string' && Array.isArray(m.options) && m.options.every((o) => typeof o === 'string')
+        ? { type: 'source', source: m.source, options: m.options as string[] } : null;
     case 'control':
       return m.action === 'start' || m.action === 'restart' || m.action === 'lobby' ? { type: 'control', action: m.action } : null;
     case 'stats':

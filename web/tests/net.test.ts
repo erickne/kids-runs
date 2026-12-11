@@ -74,3 +74,13 @@ describe('assinatura de cor (sig)', () => {
     expect(m && m.type === 'poses' ? m.people[0]?.sig : 'x').toBeUndefined();
   });
 });
+
+describe('mensagem de fonte', () => {
+  it('le a fonte ativa e as opcoes', () => {
+    const m = parseServerMessage(JSON.stringify({ type: 'source', source: 'webcam', options: ['camera', 'webcam'], webcam: null }));
+    expect(m).toEqual({ type: 'source', source: 'webcam', options: ['camera', 'webcam'] });
+  });
+  it('descarta mensagem de fonte mal formada', () => {
+    expect(parseServerMessage(JSON.stringify({ type: 'source', source: 1, options: [] }))).toBeNull();
+  });
+});

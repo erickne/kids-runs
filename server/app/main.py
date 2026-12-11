@@ -44,10 +44,64 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     hub = Hub()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pose")
     grabber: FrameGrabber | None = None
+    current = cfg.source
+    webcam_task: asyncio.Task | None = None
+    lock = asyncio.Lock()
+
+    async def start_webcam() -> None:
+        nonlocal grabber, webcam_task
+        if cfg.engine is None:
+            raise RuntimeError("a webcam exige engine de pose (use --engine yolo)")
+        factory = cfg.capture_factory or make_cv2_capture(cfg.webcam_index, cfg.webcam_size, cfg.webcam_fps)
+        g = FrameGrabber(factory)
+        await asyncio.to_thread(g.start)  # erro claro se a webcam nao abrir
+        grabber = g
+        webcam_task = asyncio.create_task(run_webcam_source(hub, cfg.engine, executor, g))
+        hub.phone_enabled = False
+
+    async def stop_webcam() -> None:
+        nonlocal grabber, webcam_task
+        if webcam_task is not None:
+            webcam_task.cancel()
+            await asyncio.gather(webcam_task, return_exceptions=True)
+            webcam_task = None
+        if grabber is not None:
+            await asyncio.to_thread(grabber.stop)
+            grabber = None
+        hub.phone_enabled = True
+
+    def source_info() -> dict:
+        options = ["camera"] + (["webcam"] if cfg.engine is not None else [])
+        webcam = None
+        if current == "webcam":
+            webcam = {
+                "index": cfg.webcam_index, "size": f"{cfg.webcam_size[0]}x{cfg.webcam_size[1]}",
+                "fps": cfg.webcam_fps, "connected": bool(grabber and grabber.connected),
+            }
+        return {"source": current, "options": options, "webcam": webcam}
+
+    async def switch_source(name: str) -> dict:
+        """Troca a fonte de poses em tempo de execucao: celular (camera) <-> webcam do notebook."""
+        nonlocal current
+        if name not in ("camera", "webcam"):
+            raise ValueError("fonte invalida: use 'camera' ou 'webcam'")
+        async with lock:
+            if name != current:
+                if name == "webcam":
+                    await start_webcam()
+                else:
+                    await stop_webcam()
+                    if cfg.engine is not None:
+                        await asyncio.get_running_loop().run_in_executor(executor, cfg.engine.reset)
+                current = name
+                log.info("fonte de poses: %s", name)
+            info = source_info()
+        await hub.broadcast({"type": "source", **info})
+        return info
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        nonlocal grabber
+        nonlocal current
         tasks: list[asyncio.Task] = []
         if cfg.source == "synthetic":
             tasks.append(asyncio.create_task(run_synthetic_source(hub)))
@@ -56,17 +110,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 raise RuntimeError("source=video exige engine e video_path")
             tasks.append(asyncio.create_task(run_video_source(hub, cfg.engine, executor, cfg.video_path)))
         elif cfg.source == "webcam":
-            if cfg.engine is None:
-                raise RuntimeError("source=webcam exige engine de pose (use --engine yolo)")
-            factory = cfg.capture_factory or make_cv2_capture(cfg.webcam_index, cfg.webcam_size, cfg.webcam_fps)
-            grabber = FrameGrabber(factory)
-            await asyncio.to_thread(grabber.start)  # erro claro se a webcam nao abrir
-            tasks.append(asyncio.create_task(run_webcam_source(hub, cfg.engine, executor, grabber)))
+            await start_webcam()
         try:
             yield
         finally:
-            if grabber is not None:
-                await asyncio.to_thread(grabber.stop)
+            await stop_webcam()
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -79,20 +127,28 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     # ---------- API ----------
     @app.get("/api/health")
     async def health():
-        webcam = None
-        if cfg.source == "webcam":
-            webcam = {
-                "index": cfg.webcam_index, "size": f"{cfg.webcam_size[0]}x{cfg.webcam_size[1]}",
-                "fps": cfg.webcam_fps, "connected": bool(grabber and grabber.connected),
-            }
+        info = source_info()
         return {
-            "webcam": webcam,
+            "webcam": info["webcam"],
             "ok": True,
             "engine": cfg.engine.name if cfg.engine else None,
             "device": getattr(cfg.engine, "device", None),
-            "source": cfg.source,
+            "source": info["source"],
             "views": hub.view_count,
         }
+
+    @app.get("/api/source")
+    async def get_source():
+        return source_info()
+
+    @app.post("/api/source")
+    async def post_source(body: dict):
+        try:
+            return await switch_source(str(body.get("source", "")))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:  # webcam nao abriu / sem engine: segue na fonte atual
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/settings")
     async def get_settings():

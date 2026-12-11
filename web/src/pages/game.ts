@@ -23,6 +23,9 @@ let poseCount = 0;
 let poseFps: number | null = null;
 let fpsWindowStart = performance.now() / 1000;
 const pendingEvents: Parameters<typeof hud.handle>[0][] = [];
+let sourceNow: string | null = null;
+let sourceNote: string | null = null;
+let sourceNoteUntil = 0;
 
 if (!demo) {
   const socket = new ReconnectingSocket('/ws/view', {
@@ -33,6 +36,7 @@ if (!demo) {
       else if (m.type === 'settings') { flipX = m.flipX; controller.setFlip(m.flipX); }
       else if (m.type === 'control') pendingEvents.push(...controller.control(m.action));
       else if (m.type === 'stats') camFps = m.fps;
+      else if (m.type === 'source') sourceNow = m.source;
     },
   });
   socket.connect();
@@ -73,6 +77,7 @@ function frame(): void {
   world.render(controller.sim, controller.frames, flipX, now, dt);
   hud.update(controller.sim, controller, {
     connected: now - lastPoseAt < 2, fps: camFps ?? poseFps, demo, soundLocked: !audio.unlocked, muted: audio.muted,
+    source: sourceNow, sourceNote: now < sourceNoteUntil ? sourceNote : null,
   });
   hud.drawPip(people, controller.frames, flipX);
   requestAnimationFrame(frame);
@@ -90,6 +95,22 @@ async function invertMirror(): Promise<void> {
   } catch { /* sem servidor: mantem o espelhamento atual */ }
 }
 
+/** Alterna a fonte de poses (celular <-> webcam do notebook) no servidor, sem reiniciar. */
+async function setSource(target: 'camera' | 'webcam'): Promise<void> {
+  if (demo || target === sourceNow) return;
+  const note = (msg: string): void => { sourceNote = msg; sourceNoteUntil = performance.now() / 1000 + 4; };
+  note(target === 'webcam' ? '💻 abrindo a webcam…' : '📷 voltando ao celular…');
+  try {
+    const res = await fetch('/api/source', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: target }) });
+    const body = (await res.json()) as { source?: string; detail?: string };
+    if (res.ok && body.source) { sourceNow = body.source; sourceNoteUntil = 0; } else note(`⚠ ${String(body.detail ?? 'não foi possível trocar').slice(0, 70)}`);
+  } catch { note('⚠ servidor indisponível'); }
+}
+
+if (!demo) {
+  fetch('/api/source').then((r) => r.json()).then((b: { source?: string }) => { if (typeof b.source === 'string') sourceNow = b.source; }).catch(() => undefined);
+}
+
 const GAME_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
 window.addEventListener('keydown', (ev) => {
   audio.unlock();
@@ -97,6 +118,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.code === 'KeyM') { audio.toggleMute(); return; }
   if (ev.code === 'KeyP') { hud.togglePip(); return; }
   if (ev.code === 'KeyX') { void invertMirror(); return; }
+  if (ev.code === 'KeyC') { void setSource(sourceNow === 'webcam' ? 'camera' : 'webcam'); return; }
   if (ev.code === 'Enter') { pendingEvents.push(...controller.control(controller.sim.phase === 'finished' ? 'restart' : 'start')); return; }
   if (ev.code === 'KeyR') { pendingEvents.push(...controller.control('restart')); return; }
   if (ev.code === 'KeyL') { pendingEvents.push(...controller.control('lobby')); return; }

@@ -10,6 +10,10 @@ export interface HudStatus {
   readonly demo: boolean;
   readonly soundLocked: boolean;
   readonly muted: boolean;
+  /** fonte de poses ativa ('camera' = celular, 'webcam' = notebook); null = desconhecida */
+  readonly source?: string | null;
+  /** aviso curto da ultima troca de fonte (ex.: erro ao abrir a webcam) */
+  readonly sourceNote?: string | null;
 }
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => root.querySelector(sel) as T;
@@ -128,7 +132,7 @@ export class Hud {
         <div class="hints">
           <span class="hint"><kbd>F</kbd> tela cheia</span><span class="hint"><kbd>M</kbd> som <span class="mute-ico">🔊</span></span>
           <span class="hint"><kbd>Enter</kbd> iniciar</span><span class="hint"><kbd>R</kbd> reiniciar</span>
-          <span class="hint"><kbd>L</kbd> novo grupo</span><span class="hint"><kbd>P</kbd> espelho</span><span class="hint"><kbd>X</kbd> inverter lados</span>
+          <span class="hint"><kbd>L</kbd> novo grupo</span><span class="hint"><kbd>P</kbd> espelho</span><span class="hint"><kbd>X</kbd> inverter lados</span><span class="hint"><kbd>C</kbd> celular/webcam</span>
         </div>
       </div>`;
     this.root = $(host, '.hud');
@@ -268,7 +272,10 @@ export class Hud {
 
     // topo
     const conn = $(r, '.conn');
-    const text = status.demo ? 'DEMO (sem câmera)' : status.connected ? `📷 câmera ${status.fps ? Math.round(status.fps) + ' fps' : 'ok'}` : '📷 aguardando celular…';
+    const web = status.source === 'webcam';
+    const icon = web ? '💻' : '📷';
+    const who = web ? 'webcam' : 'celular';
+    const text = status.sourceNote ?? (status.demo ? 'DEMO (sem câmera)' : status.connected ? `${icon} ${who} ${status.fps ? Math.round(status.fps) + ' fps' : 'ok'}` : `${icon} aguardando ${who}…`);
     this.set('conn', $(r, '.conn-text'), text);
     const dot = $(conn, '.dot');
     const dotClass = `dot ${status.demo ? 'warn' : status.connected ? 'ok' : 'bad'}`;

@@ -177,15 +177,15 @@ def test_webcam_startup_fails_with_clear_error(dist):
             pass
 
 
-def test_phone_ws_camera_still_works_alongside_webcam(dist, engine):
-    """Coexistencia: com source=webcam o /ws/camera continua aceitando o celular."""
+def test_phone_ws_camera_is_acked_but_ignored_while_webcam_is_active(dist, engine):
+    """Com a webcam ativa o celular segue conectado (ack), mas nao e inferido: nao mistura poses."""
     from app.protocol import encode_frame  # noqa: PLC0415
     cfg = AppConfig(engine=engine, source="webcam", web_dist=dist, capture_factory=lambda: FakeCapture())
     with TestClient(create_app(cfg), client=("127.0.0.1", 1)) as c, c.websocket_connect("/ws/camera") as cam:
         cam.send_bytes(encode_frame(5, 123.0, b"jpegbytes"))
         ack = cam.receive_json()
-        assert ack["type"] == "ack" and ack["seq"] == 5
-    assert engine.calls == [b"jpegbytes"]
+        assert ack["type"] == "ack" and ack["seq"] == 5 and ack["ignored"] is True
+    assert engine.calls == []
 
 
 def test_cli_defaults_keep_phone_camera_and_webcam_flags():
