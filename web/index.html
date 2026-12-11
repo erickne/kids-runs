@@ -3,25 +3,42 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#2b2140" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- fontes carregadas sem bloquear (media=print + onload): offline cai na pilha local -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Fredoka:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
   <title>Kids Run</title>
 </head>
 <body class="page home">
   <main>
-    <header>
-      <h1>Kids Run <span>🏰</span></h1>
+    <header class="hero">
+      <div class="logo" aria-label="Kids Run">
+        <i style="--lc:#ff5d73;--r:-4deg;--n:0">K</i><i style="--lc:#3da5ff;--r:3deg;--n:1">I</i><i style="--lc:#ffc933;--r:-2deg;--n:2">D</i><i style="--lc:#4cd97b;--r:4deg;--n:3">S</i>
+        <i class="gap"></i>
+        <i style="--lc:#ff5d73;--r:-3deg;--n:4">R</i><i style="--lc:#3da5ff;--r:2deg;--n:5">U</i><i style="--lc:#ffc933;--r:-4deg;--n:6">N</i>
+        <i class="castle" style="--r:0deg;--n:8">🏰</i>
+      </div>
       <p>Corra, pule e agache até o castelo! O corpo das crianças controla o jogo.</p>
+      <div class="road" aria-hidden="true"><span class="runner">🏃</span><span class="flag">🏰</span></div>
     </header>
     <nav class="grid">
-      <a class="sticker tile tv" href="/game"><b>📺</b><h2>Jogo</h2><p>Abra na TV / notebook (tela cheia com <kbd>F</kbd>)</p></a>
-      <a class="sticker tile cam" href="/camera"><b>📱</b><h2>Câmera</h2><p>Abra no celular, apontado para as crianças</p></a>
+      <a class="sticker tile tv" href="/game"><span class="step">1</span><b>📺</b><h2>Jogo</h2><p>Abra na TV / notebook (tela cheia com <kbd>F</kbd>)</p></a>
+      <a class="sticker tile cam" href="/camera"><span class="step">2</span><b>📱</b><h2>Câmera</h2><p>Abra no celular, apontado para as crianças</p></a>
       <a class="sticker tile dbg" href="/debug"><b>🛠</b><h2>Debug</h2><p>Vídeo + esqueleto, latência e gestos</p></a>
       <a class="sticker tile demo" href="/game?demo=1"><b>🎮</b><h2>Demo</h2><p>Sem câmera: 4 crianças virtuais (teclado também funciona)</p></a>
     </nav>
     <section class="sticker status" aria-live="polite"><span class="dot" id="s-dot"></span><span id="s-text">verificando servidor…</span></section>
     <section class="sticker keys">
       <h3>Teclado (para testar sem câmera)</h3>
-      <p><kbd>← →</kbd> <kbd>↑</kbd> <kbd>↓</kbd> jogador 1 · <kbd>A D</kbd> <kbd>W</kbd> <kbd>S</kbd> jogador 2 · <kbd>J L</kbd> <kbd>I</kbd> <kbd>K</kbd> jogador 3 · <kbd>4 6</kbd> <kbd>8</kbd> <kbd>5</kbd> (numérico) jogador 4</p>
-      <p><kbd>Enter</kbd> iniciar · <kbd>R</kbd> reiniciar · <kbd>L</kbd> novo grupo · <kbd>M</kbd> som · <kbd>P</kbd> espelho · <kbd>F</kbd> tela cheia</p>
+      <ul class="players">
+        <li style="--c:#ff5d73"><b>1</b> <kbd>←</kbd><kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></li>
+        <li style="--c:#3da5ff"><b>2</b> <kbd>A</kbd><kbd>D</kbd> <kbd>W</kbd> <kbd>S</kbd></li>
+        <li style="--c:#ffc933"><b>3</b> <kbd>J</kbd><kbd>L</kbd> <kbd>I</kbd> <kbd>K</kbd></li>
+        <li style="--c:#4cd97b"><b>4</b> <kbd>4</kbd><kbd>6</kbd> <kbd>8</kbd> <kbd>5</kbd> <small>(numérico)</small></li>
+      </ul>
+      <p class="legend">Lados, pular e agachar &nbsp;·&nbsp; esquerda/direita, cima, baixo</p>
+      <p><kbd>Enter</kbd> iniciar · <kbd>R</kbd> reiniciar · <kbd>L</kbd> novo grupo · <kbd>M</kbd> som · <kbd>P</kbd> espelho · <kbd>X</kbd> inverter lados · <kbd>F</kbd> tela cheia</p>
     </section>
   </main>
   <script type="module" src="/src/pages/home.ts"></script>

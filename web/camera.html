@@ -4,11 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#2b2140" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <!-- fontes carregadas sem bloquear (media=print + onload): offline cai na pilha local -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Fredoka:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
   <title>Kids Run — Câmera</title>
 </head>
 <body class="cam">
   <video id="video" playsinline muted autoplay></video>
   <div class="shade"></div>
+  <div class="guide" aria-hidden="true"><i></i><i></i><span>esquerda</span><span>meio</span><span>direita</span></div>
+  <div class="idle sticker" id="idle"><b>📱</b><h1>Aponte para as crianças</h1><p>Deite o celular (paisagem), ligue a câmera e deixe todo mundo aparecer de corpo inteiro.</p></div>
   <header>
     <span class="pill"><span class="dot" id="link-dot"></span><span id="link-text">conectando…</span></span>
     <span class="pill" id="stats">— fps · — ms</span>
@@ -17,11 +23,15 @@
   <div id="msg" class="sticker msg" hidden></div>
   <div id="rotate" class="sticker msg" hidden>🔄 Gire o celular para <b>paisagem</b> (deitado)</div>
   <footer>
-    <button class="btn mint" id="btn-camera" type="button">📷 Ligar câmera</button>
-    <button class="btn ghost" id="btn-flip" type="button" disabled>🔁 Trocar câmera</button>
-    <button class="btn sky" id="btn-start" type="button">▶ Iniciar</button>
-    <button class="btn coral" id="btn-restart" type="button">↺ Reiniciar</button>
-    <button class="btn ghost" id="btn-lobby" type="button">👥 Novo grupo</button>
+    <div class="side left">
+      <button class="btn ghost" id="btn-flip" type="button" disabled>🔁 Trocar câmera</button>
+    </div>
+    <button class="btn mint main" id="btn-camera" type="button">📷 Ligar câmera</button>
+    <div class="side right">
+      <button class="btn sky" id="btn-start" type="button">▶ Iniciar</button>
+      <button class="btn coral" id="btn-restart" type="button">↺ Reiniciar</button>
+      <button class="btn ghost" id="btn-lobby" type="button">👥 Novo grupo</button>
+    </div>
   </footer>
   <script type="module" src="/src/pages/camera.ts"></script>
 </body>

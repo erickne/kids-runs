@@ -82,12 +82,21 @@ function onResize(): void { world.resize(); }
 window.addEventListener('resize', onResize);
 onResize();
 
+/** Inverte direita/esquerda (camera traseira ou celular girado): vale para todas as paginas via servidor. */
+async function invertMirror(): Promise<void> {
+  if (demo) return;
+  try {
+    await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flipX: !flipX }) });
+  } catch { /* sem servidor: mantem o espelhamento atual */ }
+}
+
 const GAME_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
 window.addEventListener('keydown', (ev) => {
   audio.unlock();
   if (ev.code === 'KeyF') { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); return; }
   if (ev.code === 'KeyM') { audio.toggleMute(); return; }
   if (ev.code === 'KeyP') { hud.togglePip(); return; }
+  if (ev.code === 'KeyX') { void invertMirror(); return; }
   if (ev.code === 'Enter') { pendingEvents.push(...controller.control(controller.sim.phase === 'finished' ? 'restart' : 'start')); return; }
   if (ev.code === 'KeyR') { pendingEvents.push(...controller.control('restart')); return; }
   if (ev.code === 'KeyL') { pendingEvents.push(...controller.control('lobby')); return; }

@@ -1,18 +1,41 @@
-body.home main { max-width: 980px; margin: 0 auto; padding: 36px 20px 60px; display: grid; gap: 22px; }
-.home h1 { font-size: clamp(3rem, 9vw, 6rem); }
-.home h1 span { display: inline-block; animation: bob 2s ease-in-out infinite; }
-@keyframes bob { 50% { transform: translateY(-8px) rotate(6deg); } }
-.home header p { font-size: 1.4rem; font-weight: 700; margin: 8px 0 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 18px; }
-.tile { display: block; text-decoration: none; color: inherit; transition: transform .1s, box-shadow .1s; }
-.tile:nth-child(odd) { transform: rotate(-1.2deg); } .tile:nth-child(even) { transform: rotate(1deg); }
-.tile:hover { transform: translate(-2px, -3px) rotate(0); box-shadow: 8px 8px 0 var(--ink); }
-.tile:focus-visible { outline: 4px solid var(--grape); outline-offset: 4px; }
-.tile b { font-size: 3rem; display: block; }
-.tile h2 { font-size: 1.8rem; margin: 4px 0; }
-.tile p { margin: 0; font-weight: 600; }
+body.home main { max-width: 1040px; margin: 0 auto; padding: 36px 22px 64px; display: grid; gap: 26px; }
+
+/* titulo em letras coloridas com contorno (mesmo logo do lobby) */
+.hero { text-align: center; }
+.logo { display: flex; justify-content: center; align-items: center; gap: .02em; font-family: var(--display); font-weight: 700; font-size: clamp(3.4rem, 12vw, 8rem); line-height: 1; }
+.logo i { font-style: normal; display: inline-block; color: var(--lc); -webkit-text-stroke: .11em var(--ink); paint-order: stroke fill; text-shadow: .05em .07em 0 var(--ink); transform: rotate(var(--r)); animation: logo-hop 2.6s ease-in-out infinite; animation-delay: calc(var(--n) * .12s); }
+.logo i.gap { width: .3em; }
+.logo i.castle { -webkit-text-stroke: 0; text-shadow: none; margin-left: .12em; filter: drop-shadow(.03em .05em 0 var(--ink)); }
+@keyframes logo-hop { 0%, 55%, 100% { transform: translateY(0) rotate(var(--r)); } 70% { transform: translateY(-.12em) rotate(calc(var(--r) * -1)); } }
+.hero p { font-size: clamp(1.15rem, 2.4vw, 1.6rem); font-weight: 700; margin: 10px auto 0; max-width: 34em; }
+
+/* pista decorativa: crianca corre ate o castelo */
+.road { position: relative; height: 46px; margin: 18px auto 0; max-width: 640px; border: 4px solid var(--ink); border-radius: 999px; background: repeating-linear-gradient(90deg, #4a3d66 0 36px, #3f3358 36px 72px); box-shadow: 4px 4px 0 var(--ink); overflow: visible; }
+.road::before { content: ""; position: absolute; left: 24px; right: 40px; top: 50%; height: 4px; margin-top: -2px; background: repeating-linear-gradient(90deg, #fff 0 22px, transparent 22px 44px); opacity: .85; }
+.runner { position: absolute; left: 4%; top: -14px; font-size: 40px; line-height: 1; transform: scaleX(-1); animation: dash 5s ease-in-out infinite alternate; filter: drop-shadow(2px 3px 0 rgba(43,33,64,.55)); }
+.flag { position: absolute; right: -10px; top: -26px; font-size: 52px; line-height: 1; filter: drop-shadow(2px 3px 0 rgba(43,33,64,.55)); }
+@keyframes dash { to { left: 82%; } }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 22px; }
+.tile { position: relative; display: block; text-decoration: none; color: inherit; padding: 18px 20px 20px; transition: transform .12s var(--ease-pop), box-shadow .12s; }
+.tile:nth-child(odd) { transform: rotate(-1.4deg); } .tile:nth-child(even) { transform: rotate(1.1deg); }
+.tile:hover { transform: translate(-3px, -5px) rotate(0); box-shadow: 9px 10px 0 var(--ink); }
+.tile:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--ink); }
+.tile:focus-visible { outline: 5px solid var(--grape); outline-offset: 5px; }
+.tile b { font-size: 3.6rem; display: block; line-height: 1.1; }
+.tile h2 { font-size: 2.1rem; margin: 6px 0 4px; }
+.tile p { margin: 0; font-weight: 700; font-size: 1.1rem; line-height: 1.25; }
+.tile .step { position: absolute; right: 14px; top: 12px; display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--ink); color: var(--sun); font-family: var(--display); font-weight: 700; font-size: 1.15rem; }
 .tile.tv { background: #d9f0ff; } .tile.cam { background: #ffe3e8; } .tile.dbg { background: #ece3ff; } .tile.demo { background: #dcf8e5; }
-.status { display: flex; gap: 12px; align-items: center; font-weight: 800; }
-.keys h3 { margin-bottom: 8px; }
-kbd { background: var(--cream); border: 3px solid var(--ink); border-radius: 8px; padding: 1px 7px; font-weight: 800; font-family: inherit; box-shadow: 2px 2px 0 var(--ink); }
-.keys p { line-height: 2; margin: 4px 0; font-weight: 600; }
+.tile.tv, .tile.cam { border-width: 5px; }
+
+.status { display: flex; gap: 12px; align-items: center; font-weight: 800; font-size: 1.15rem; padding: 12px 18px; }
+.status .dot { width: 16px; height: 16px; }
+.keys h3 { margin-bottom: 12px; font-size: 1.6rem; }
+.players { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 0 0 8px; padding: 0; }
+.players li { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 3px solid var(--ink); border-radius: 16px; background: color-mix(in srgb, var(--c) 26%, #fff); font-weight: 800; }
+.players b { display: grid; place-items: center; width: 34px; height: 34px; margin-right: 6px; border-radius: 50%; background: var(--c); border: 3px solid var(--ink); font-family: var(--display); }
+.players small { font-weight: 700; opacity: .7; }
+.legend { opacity: .75; font-weight: 700; margin: 4px 0 10px; }
+.keys p { line-height: 2.1; margin: 4px 0; font-weight: 700; font-size: 1.05rem; }
+@media (max-width: 600px) { .tile:nth-child(n) { transform: none; } }

@@ -34,7 +34,7 @@ const socket = new ReconnectingSocket('/ws/camera', {
       const sent = inFlight.get(m.seq);
       if (sent !== undefined) rtt = rtt === null ? performance.now() - sent : rtt * 0.8 + (performance.now() - sent) * 0.2;
       for (const k of [...inFlight.keys()]) if (k <= m.seq) inFlight.delete(k); // quadros antigos descartados pelo servidor
-      if (typeof m.people === 'number') $('people').textContent = `👥 ${m.people}`;
+      if (typeof m.people === 'number') { $('people').textContent = `👥 ${m.people}`; $('people').classList.toggle('warn', m.people === 0); }
     } else if (m.type === 'error') showMsg(`⚠️ ${m.message ?? 'erro'}`, 2500);
   },
 });
@@ -51,7 +51,9 @@ function showMsg(html: string, ms = 0): void {
   if (ms) setTimeout(() => { msg.hidden = true; }, ms);
 }
 
-function checkOrientation(): void { rotate.hidden = !stream || window.innerWidth >= window.innerHeight; }
+function checkOrientation(): void {
+  document.body.classList.toggle('live', stream !== null);
+  rotate.hidden = !stream || window.innerWidth >= window.innerHeight; }
 window.addEventListener('resize', checkOrientation);
 
 async function startCamera(): Promise<void> {
@@ -124,6 +126,7 @@ setInterval(() => {
   sentInWindow = 0;
   windowStart = now;
   $('stats').textContent = `${shownFps.toFixed(0)} fps · ${rtt === null ? '—' : Math.round(rtt)} ms`;
+  $('stats').classList.toggle('warn', stream !== null && (shownFps < 12 || (rtt !== null && rtt > 250)));
   if (stream) socket.sendJson({ type: 'stats', fps: shownFps, rtt });
 }, 1000);
 

@@ -1,9 +1,39 @@
-body.cam { margin: 0; background: #14101f; height: 100dvh; overflow: hidden; }
+/* celular em paisagem: video em tela cheia, controles nas bordas, polegares livres */
+body.cam { margin: 0; background: #14101f; height: 100dvh; overflow: hidden; --pad: max(12px, env(safe-area-inset-left)); }
 #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #14101f; }
-.shade { position: fixed; inset: 0; background: linear-gradient(180deg, rgba(20,16,31,.55), transparent 25%, transparent 70%, rgba(20,16,31,.7)); pointer-events: none; }
-body.cam header { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
-body.cam footer { position: fixed; bottom: max(10px, env(safe-area-inset-bottom)); left: 10px; right: 10px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
-body.cam .btn { font-size: 1rem; padding: 10px 14px; }
-.msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, 88vw); text-align: center; font-weight: 700; font-size: 1.15rem; }
+.shade { position: fixed; inset: 0; background: linear-gradient(180deg, rgba(20,16,31,.7), transparent 28%, transparent 62%, rgba(20,16,31,.85)); pointer-events: none; }
+
+/* guia das 3 faixas: o jogo usa a posicao esquerda-direita de cada crianca */
+.guide { position: fixed; inset: 0; pointer-events: none; display: none; }
+body.live .guide { display: block; }
+.guide i { position: absolute; top: 18%; bottom: 24%; width: 0; border-left: 3px dashed rgba(255,255,255,.35); }
+.guide i:nth-of-type(1) { left: 33.3%; } .guide i:nth-of-type(2) { left: 66.6%; }
+.guide span { position: absolute; top: 18%; transform: translateX(-50%); font-weight: 800; font-size: .85rem; color: #fff; opacity: .7; text-shadow: 0 2px 0 var(--ink); }
+.guide span:nth-of-type(1) { left: 16.6%; } .guide span:nth-of-type(2) { left: 50%; } .guide span:nth-of-type(3) { left: 83.3%; }
+
+.idle { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-1deg); width: min(560px, 80vw); text-align: center; background: var(--paper); }
+.idle b { font-size: 3rem; display: block; animation: bob 1.8s ease-in-out infinite; }
+.idle h1 { font-size: 1.8rem; margin: 4px 0; }
+.idle p { margin: 0; font-weight: 700; font-size: 1.05rem; }
+@keyframes bob { 50% { transform: translateY(-6px) rotate(8deg); } }
+body.live .idle { display: none; }
+
+body.cam header { position: fixed; top: max(10px, env(safe-area-inset-top)); left: var(--pad); right: var(--pad); display: flex; gap: 8px; flex-wrap: wrap; }
+body.cam .pill { font-size: 1rem; padding: 4px 12px; box-shadow: 2px 2px 0 var(--ink); font-variant-numeric: tabular-nums; }
+.pill.warn { background: var(--coral); color: #fff; }
+
+/* rodape: principal ao centro (grande), trocar camera a esquerda, controle do jogo a direita */
+body.cam footer { position: fixed; bottom: max(10px, env(safe-area-inset-bottom)); left: var(--pad); right: max(12px, env(safe-area-inset-right)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 10px; }
+.side { display: flex; gap: 8px; }
+.side.right { justify-content: flex-end; }
+body.cam .btn { white-space: nowrap; font-size: 1rem; padding: 9px 14px; border-radius: 16px; min-height: 48px; }
+body.cam .btn.main { font-size: 1.35rem; padding: 12px 28px; min-height: 60px; border-radius: 20px; }
+body.live .btn.main { background: var(--coral); color: #fff; }
+.msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, 88vw); text-align: center; font-weight: 700; font-size: 1.1rem; z-index: 3; }
 .msg[hidden] { display: none; }
-.msg code { background: var(--cream); padding: 1px 6px; border-radius: 6px; border: 2px solid var(--ink); font-size: .9rem; word-break: break-all; }
+.msg code { background: var(--cream); padding: 1px 6px; border-radius: 6px; border: 2px solid var(--ink); font-size: .85rem; word-break: break-all; }
+@media (max-height: 420px) {
+  .idle { padding: 8px 14px; } .idle b { font-size: 2rem; } .idle h1 { font-size: 1.3rem; } .idle p { font-size: .9rem; }
+  body.cam .btn { font-size: .9rem; padding: 6px 10px; min-height: 42px; } body.cam .btn.main { font-size: 1.1rem; min-height: 50px; padding: 8px 20px; }
+}
+@media (orientation: portrait) { body.cam footer { grid-template-columns: 1fr; justify-items: center; } .side { flex-wrap: wrap; justify-content: center; } }
