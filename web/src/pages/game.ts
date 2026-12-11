@@ -1,19 +1,71 @@
 import '../shared/style.css';
 import '../game/hud.css';
 import { GameController } from '../core/controller';
+import { DIFFICULTY_LABELS, cycleDifficulty, pickDifficulty, resolveBossesEnabled, resolveInitialDifficulty, simConfigFor, storeBosses, storeDifficulty, type DifficultyId } from '../core/difficulty';
 import type { Person } from '../core/types';
 import { syntheticPeople } from '../core/synthetic';
 import { GameAudio } from '../game/audio';
 import { Hud } from '../game/hud';
 import { WorldView } from '../game/scene';
+import { WORLD_LABELS, type WorldId } from '../game/worlds/ids';
+import { cycleWorld, pickWorld, resolveInitialWorld, storeWorld } from '../game/worlds/selection';
 import { ReconnectingSocket, parseServerMessage } from '../shared/net';
 
 const params = new URLSearchParams(location.search);
 const demo = params.has('demo');
-const controller = new GameController({ keyboard: params.get('kb') !== '0', seed: Number(params.get('seed')) || undefined });
+/** localStorage pode lancar (modo privado/bloqueado): tratamos como ausente. */
+function safeStorage(): Storage | null { try { return window.localStorage; } catch { return null; } }
+
+let currentDifficulty: DifficultyId = resolveInitialDifficulty(location.search, safeStorage());
+let bossesOn = resolveBossesEnabled(location.search, safeStorage());
+const controller = new GameController({
+  keyboard: params.get('kb') !== '0', seed: Number(params.get('seed')) || undefined, sim: simConfigFor(currentDifficulty, { bosses: bossesOn }),
+});
 const audio = new GameAudio();
 const world = new WorldView(document.getElementById('scene') as HTMLCanvasElement);
 const hud = new Hud(document.getElementById('hud') as HTMLElement);
+
+let currentWorld: WorldId = resolveInitialWorld(location.search, safeStorage());
+
+/** Aplica o mundo na cena 3D, na musica e no HUD. A musica pode nao ter setWorld ainda (outro agente). */
+function applyWorld(id: WorldId): void {
+  currentWorld = id;
+  world.setWorld(id);
+  (audio as unknown as { setWorld?: (w: WorldId) => void }).setWorld?.(id);
+  hud.setWorld(id);
+}
+
+/** Troca de mundo iniciada pelo usuario (tecla N ou clique): so no lobby; persiste e avisa. */
+function changeWorld(id: WorldId | null): void {
+  if (!id) return;
+  applyWorld(id);
+  storeWorld(safeStorage(), id);
+  const w = WORLD_LABELS[id];
+  hud.toast(`${w.emoji} ${w.name}`, 1800);
+}
+/** Troca a dificuldade (so no lobby): refaz a pista com vidas e velocidade do novo nivel. */
+function changeDifficulty(id: DifficultyId | null): void {
+  if (!id || !controller.sim.applyDifficulty(simConfigFor(id, { bosses: bossesOn }))) return;
+  currentDifficulty = id;
+  hud.setDifficulty(id);
+  storeDifficulty(safeStorage(), id);
+  const d = DIFFICULTY_LABELS[id];
+  hud.toast(`${d.emoji} ${d.name}`, 1800);
+}
+/** Liga/desliga os encontros com chefes (so no lobby): refaz a pista e guarda a escolha. */
+function toggleBosses(): void {
+  if (!controller.sim.applyDifficulty(simConfigFor(currentDifficulty, { bosses: !bossesOn }))) return;
+  bossesOn = !bossesOn;
+  hud.setBosses(bossesOn);
+  storeBosses(safeStorage(), bossesOn);
+  hud.toast(bossesOn ? '👹 Chefes ligados' : '🚫 Chefes desligados', 1800);
+}
+hud.onBossesToggle = toggleBosses;
+hud.setBosses(bossesOn);
+hud.onDifficultyPick = (id) => changeDifficulty(pickDifficulty(currentDifficulty, id, controller.sim.phase));
+hud.setDifficulty(currentDifficulty);
+hud.onWorldPick = (id) => changeWorld(pickWorld(currentWorld, id, controller.sim.phase));
+applyWorld(currentWorld);
 
 let flipX = true;
 let people: readonly Person[] = [];
@@ -118,6 +170,9 @@ window.addEventListener('keydown', (ev) => {
   if (ev.code === 'KeyM') { audio.toggleMute(); return; }
   if (ev.code === 'KeyP') { hud.togglePip(); return; }
   if (ev.code === 'KeyX') { void invertMirror(); return; }
+  if (ev.code === 'KeyN') { if (!ev.repeat) changeWorld(cycleWorld(currentWorld, controller.sim.phase)); return; }
+  if (ev.code === 'KeyE') { if (!ev.repeat) toggleBosses(); return; }
+  if (ev.code === 'KeyB') { if (!ev.repeat) changeDifficulty(cycleDifficulty(currentDifficulty, controller.sim.phase)); return; }
   if (ev.code === 'KeyC') { void setSource(sourceNow === 'webcam' ? 'camera' : 'webcam'); return; }
   if (ev.code === 'Enter') { pendingEvents.push(...controller.control(controller.sim.phase === 'finished' ? 'restart' : 'start')); return; }
   if (ev.code === 'KeyR') { pendingEvents.push(...controller.control('restart')); return; }

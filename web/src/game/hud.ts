@@ -3,6 +3,9 @@ import type { GameSim, SimEvent } from '../core/sim';
 import type { SlotFrame } from '../core/slots';
 import { KP, type Person } from '../core/types';
 import { SLOT_COLORS, slotColor, slotName } from './palette';
+import { idsOf, type MoveId } from '../core/moves';
+import { DEFAULT_DIFFICULTY, DIFFICULTY_IDS, DIFFICULTY_LABELS, type DifficultyId } from '../core/difficulty';
+import { DEFAULT_WORLD, WORLD_IDS, WORLD_LABELS, type WorldId } from './worlds/ids';
 
 export interface HudStatus {
   readonly connected: boolean;   // recebendo poses recentemente
@@ -15,6 +18,11 @@ export interface HudStatus {
   /** aviso curto da ultima troca de fonte (ex.: erro ao abrir a webcam) */
   readonly sourceNote?: string | null;
 }
+
+/** Icone de cada movimento (L/R = lado do espelho na TV). */
+const MOVE_ICON: Record<MoveId, string> = {
+  armL: '🤚<small>ESQ</small>', armR: '🤚<small>DIR</small>', legL: '🦵<small>ESQ</small>', legR: '🦵<small>DIR</small>',
+};
 
 const $ = <T extends HTMLElement>(root: ParentNode, sel: string): T => root.querySelector(sel) as T;
 
@@ -81,6 +89,11 @@ export class Hud {
   private readonly timers = new Map<Element, ReturnType<typeof setTimeout>>();
   private pipOn = true;
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
+  /** chamado quando alguem clica/toca em um cartao de mundo (quem decide se a troca vale e a fase) */
+  onWorldPick: ((id: WorldId) => void) | undefined;
+  onDifficultyPick: ((id: DifficultyId) => void) | undefined;
+  onBossesToggle: (() => void) | undefined;
+  private bossKey = -1;
 
   constructor(host: HTMLElement) {
     host.innerHTML = `
@@ -97,6 +110,7 @@ export class Hud {
             <div class="track-castle">🏰</div>
           </div>
           <div class="timer" aria-label="Tempo">0:00</div>
+          <div class="pill world-chip" aria-label="Mundo atual"></div>
         </div>
         <div class="alerts">
           <button class="sound-gate" type="button"><span class="ico">🔊</span>Clique ou aperte uma tecla para ligar o som<small>o navegador só liga o som depois de um toque</small></button>
@@ -104,6 +118,11 @@ export class Hud {
           <div class="toast" role="status"></div>
         </div>
         <div class="cards"></div>
+        <div class="boss-panel" aria-live="polite">
+          <div class="boss-head"><span class="boss-name">👹 Chefe!</span><span class="boss-say"></span></div>
+          <div class="boss-bars"><div class="boss-hp" aria-label="Vida do chefe"><i></i></div><div class="boss-time" aria-label="Tempo do chefe"><i></i></div></div>
+          <div class="boss-rows"></div>
+        </div>
         <div class="center"><div class="flash"></div></div>
         <div class="lobby sticker">
           <div class="head">${logoHtml()}<p class="sub">Corra até o castelo!</p></div>
@@ -113,6 +132,21 @@ export class Hud {
               <li><span class="n">2</span><span class="big">🧍</span>Fique parado um instantinho</li>
               <li><span class="n">3</span><span class="big row">↔️⬆️⬇️</span>Mexa para os lados, <u>pule</u> e <u>agache</u></li>
             </ol>
+            <div class="worlds" role="radiogroup" aria-label="Escolha o mundo">
+              <h3 class="worlds-title">Escolha o mundo <small><kbd>N</kbd> troca</small></h3>
+              <div class="world-cards">${WORLD_IDS.map((id) => {
+                const w = WORLD_LABELS[id];
+                return `<button type="button" class="world-card" role="radio" aria-checked="false" data-world="${id}"><span class="w-emoji">${w.emoji}</span><span class="w-name">${w.name}</span><span class="w-tag">${w.tagline}</span></button>`;
+              }).join('')}</div>
+            </div>
+            <div class="diffs" role="radiogroup" aria-label="Escolha a dificuldade">
+              <h3 class="worlds-title">Dificuldade <small><kbd>B</kbd> troca</small></h3>
+              <div class="diff-cards">${DIFFICULTY_IDS.map((id) => {
+                const d = DIFFICULTY_LABELS[id];
+                return `<button type="button" class="diff-card" role="radio" aria-checked="false" data-diff="${id}"><span class="d-emoji">${d.emoji}</span><span class="d-text"><span class="d-name">${d.name}</span><span class="d-tag">${d.tagline}</span></span></button>`;
+              }).join('')}</div>
+            </div>
+            <button type="button" class="boss-toggle" role="switch" aria-checked="true"><span class="bt-ico">👹</span><span class="bt-text"><b>Chefes no caminho</b><small>mexa os braços e as pernas para passar <kbd>E</kbd></small></span><span class="bt-state">LIGADO</span></button>
             <div class="chips"></div>
             <div class="status-row"><div class="lobby-count"></div><p class="lobby-msg"></p></div>
           </div>
@@ -132,7 +166,7 @@ export class Hud {
         <div class="hints">
           <span class="hint"><kbd>F</kbd> tela cheia</span><span class="hint"><kbd>M</kbd> som <span class="mute-ico">🔊</span></span>
           <span class="hint"><kbd>Enter</kbd> iniciar</span><span class="hint"><kbd>R</kbd> reiniciar</span>
-          <span class="hint"><kbd>L</kbd> novo grupo</span><span class="hint"><kbd>P</kbd> espelho</span><span class="hint"><kbd>X</kbd> inverter lados</span><span class="hint"><kbd>C</kbd> celular/webcam</span>
+          <span class="hint"><kbd>L</kbd> novo grupo</span><span class="hint"><kbd>P</kbd> espelho</span><span class="hint"><kbd>X</kbd> inverter</span><span class="hint"><kbd>C</kbd> celular/webcam</span><span class="hint"><kbd>N</kbd> mundo</span><span class="hint"><kbd>B</kbd> dificuldade</span><span class="hint"><kbd>E</kbd> chefes</span>
         </div>
       </div>`;
     this.root = $(host, '.hud');
@@ -140,6 +174,15 @@ export class Hud {
     this.pip = $(host, '.pip');
     this.cardsEl = $(host, '.cards');
     const chips = $(host, '.chips');
+    this.root.querySelectorAll<HTMLButtonElement>('.world-card').forEach((b) => {
+      b.addEventListener('click', () => { const id = b.dataset.world; if (id) this.onWorldPick?.(id as WorldId); });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('.diff-card').forEach((b) => {
+      b.addEventListener('click', () => { const id = b.dataset.diff; if (id) this.onDifficultyPick?.(id as DifficultyId); });
+    });
+    $(this.root, '.boss-toggle').addEventListener('click', () => this.onBossesToggle?.());
+    this.setDifficulty(DEFAULT_DIFFICULTY);
+    this.setWorld(DEFAULT_WORLD);
     chips.innerHTML = [0, 1, 2, 3].map((i) => `<div class="chip" data-slot="${i}" data-state="empty" style="--c:${SLOT_COLORS[i]}"><b>${i + 1}</b><span></span></div>`).join('');
   }
 
@@ -173,6 +216,71 @@ export class Hud {
     const key = el;
     clearTimeout(this.timers.get(key));
     this.timers.set(key, setTimeout(() => el.classList.remove(cls), ms));
+  }
+
+  /** Reflete o mundo atual: acento CSS (data-world), cartao selecionado e chip do topo. */
+  setWorld(id: WorldId): void {
+    const w = WORLD_LABELS[id];
+    this.setAttr('world', this.root, 'data-world', id);
+    this.set('worldchip', $(this.root, '.world-chip'), `${w.emoji} ${w.name}`);
+    this.root.querySelectorAll<HTMLElement>('.world-card').forEach((b) => {
+      const on = b.dataset.world === id;
+      this.toggle(b, 'on', on);
+      this.setAttr(`wc-${b.dataset.world}`, b, 'aria-checked', String(on));
+    });
+  }
+
+  /** Reflete se os encontros com chefes estao ligados (chave do lobby). */
+  setBosses(on: boolean): void {
+    const b = $(this.root, '.boss-toggle');
+    this.toggle(b, 'on', on);
+    this.setAttr('bosssw', b, 'aria-checked', String(on));
+    this.set('bossstate', $(b, '.bt-state'), on ? 'LIGADO' : 'DESLIGADO');
+  }
+
+  /** Painel do chefe: so aparece durante o encontro. Reescreve o HTML apenas quando o chefe muda. */
+  private updateBoss(sim: GameSim): void {
+    const panel = $(this.root, '.boss-panel');
+    const boss = sim.boss;
+    this.toggle(panel, 'show', !!boss && sim.phase === 'running');
+    if (!boss) { this.bossKey = -1; return; }
+    const spec = boss.spec;
+    const rows = $(panel, '.boss-rows');
+    if (this.bossKey !== spec.id) {
+      this.bossKey = spec.id;
+      this.set('bossname', $(panel, '.boss-name'), spec.kind === 'final' ? '🐲 Chefe final!' : '👹 Chefe!');
+      rows.innerHTML = [0, 1, 2, 3].map((s) => `<div class="boss-row" data-slot="${s}" style="--c:${SLOT_COLORS[s]}"><b>${s + 1}</b><div class="boss-steps">${
+        spec.steps.map((st) => `<span class="bstep">${idsOf(st.need).map((m) => MOVE_ICON[m]).join('<em>+</em>')}</span>`).join('<i>›</i>')
+      }</div><div class="boss-ring"><i></i></div></div>`).join('');
+      this.cache.delete('bossrows');
+    }
+    const defeated = boss.phase === 'defeated';
+    const say = defeated ? (boss.tired ? '😴 O chefe cansou!' : '🎉 Vencemos!') : boss.phase === 'approach' ? 'Chefe à vista!' : 'Faça o movimento!';
+    this.set('bosssay', $(panel, '.boss-say'), say);
+    ($(panel, '.boss-hp i')).style.width = `${(boss.hp * 100).toFixed(1)}%`;
+    ($(panel, '.boss-time i')).style.width = `${(Math.min(1, boss.timeLeft / spec.timeoutSec) * 100).toFixed(1)}%`;
+    this.toggle($(panel, '.boss-time'), 'low', boss.phase === 'fight' && boss.timeLeft < 6);
+    rows.querySelectorAll<HTMLElement>('.boss-row').forEach((row, s) => {
+      const p = sim.players[s];
+      const play = !!p && p.joined && !p.away && p.downT <= 0;
+      this.toggle(row, 'off', !play);
+      this.toggle(row, 'done', boss.done[s] === true);
+      row.querySelectorAll<HTMLElement>('.bstep').forEach((st, i) => {
+        const idx = boss.idx[s] as number;
+        this.toggle(st, 'ok', i < idx);
+        this.toggle(st, 'now', i === idx && !boss.done[s]);
+      });
+      ($(row, '.boss-ring i')).style.transform = `scaleX(${Math.min(1, (boss.hold[s] as number) / spec.holdSec).toFixed(2)})`;
+    });
+  }
+
+  /** Reflete a dificuldade escolhida no cartao selecionado do lobby. */
+  setDifficulty(id: DifficultyId): void {
+    this.root.querySelectorAll<HTMLElement>('.diff-card').forEach((b) => {
+      const on = b.dataset.diff === id;
+      this.toggle(b, 'on', on);
+      this.setAttr(`dc-${b.dataset.diff}`, b, 'aria-checked', String(on));
+    });
   }
 
   togglePip(): boolean { this.pipOn = !this.pipOn; this.pipBox.style.display = this.pipOn ? 'block' : 'none'; return this.pipOn; }
@@ -215,6 +323,11 @@ export class Hud {
       case 'down': this.toast(`${slotName(e.slot)} ficou cansado… já volta! 💤`, 2000); break;
       case 'revive': this.toast(`${slotName(e.slot)} voltou! 💪`, 1500); break;
       case 'hit': this.toast(`Ai! ${slotName(e.slot)} bateu 💥`, 900); this.onHit(e.slot); break;
+      case 'bossStart': this.toast(e.kind === 'final' ? '🐲 O chefe final apareceu!' : '👹 Um chefe no caminho!', 2200); break;
+      case 'bossFight': this.flash('MEXA! 💪', 900); break;
+      case 'bossHit': this.floatText(e.slot, e.step >= e.total ? '💥💥' : '💥'); break;
+      case 'bossPlayerDone': this.toast(`${slotName(e.slot)} derrotou o chefe! ⭐`, 1600); break;
+      case 'bossDefeated': this.toast(e.tired ? '😴 O chefe cansou e deixou passar!' : '🎉 Chefe derrotado!', 2400); break;
       case 'coin': this.floatText(e.slot, `+${e.points}`); break;
       case 'passed': if (e.points > 0) this.floatText(e.slot, `+${e.points}`); break;
       case 'heart': this.floatText(e.slot, '+♥'); break;
@@ -269,6 +382,7 @@ export class Hud {
     const phase = sim.phase;
     const r = this.root;
     r.dataset.phase = phase;
+    this.updateBoss(sim);
 
     // topo
     const conn = $(r, '.conn');
